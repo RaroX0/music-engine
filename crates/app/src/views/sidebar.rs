@@ -2,7 +2,7 @@
 
 use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*};
 
-use super::{MainPanel, RootView, search};
+use super::{MainPanel, RootView, attribution, search};
 use crate::theme::Theme;
 
 pub(super) fn render(
@@ -52,7 +52,8 @@ pub(super) fn render(
         .when_some(
             view.api().and_then(|api| api.account()).map(str::to_owned),
             |d, account| {
-                d.child(
+                // Attribution for the Spotify content below.
+                d.child(attribution::spotify_logo()).child(
                     div()
                         .px_3()
                         .pb_2()
