@@ -5581,6 +5581,7 @@ name = "rusty-repositories"
 version = "0.1.0"
 dependencies = [
  "rusty-models",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
