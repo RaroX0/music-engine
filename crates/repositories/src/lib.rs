@@ -10,7 +10,7 @@ pub mod memory;
 mod traits;
 
 pub use error::RepositoryError;
-pub use traits::{PlaylistRepository, TrackRepository};
+pub use traits::{PlaylistRepository, SavedTrackRepository, TrackRepository};
 
 /// Result type returned by every repository.
 pub type RepositoryResult<T> = Result<T, RepositoryError>;

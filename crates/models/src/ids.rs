@@ -50,3 +50,18 @@ id_type!(
     /// Identifies a playlist.
     PlaylistId
 );
+
+/// Raw id of the virtual playlist holding the user's saved ("liked") tracks.
+const LIKED_SONGS: &str = "liked-songs";
+
+impl PlaylistId {
+    /// The virtual "Liked Songs" playlist (the user's saved tracks).
+    pub fn liked_songs() -> Self {
+        Self::new(LIKED_SONGS)
+    }
+
+    /// Whether this is the virtual "Liked Songs" playlist.
+    pub fn is_liked_songs(&self) -> bool {
+        self.0 == LIKED_SONGS
+    }
+}

@@ -2,8 +2,10 @@
 
 mod now_playing;
 mod root;
+mod search;
 mod sidebar;
 mod status;
 mod track_list;
 
 pub use root::{Backend, RootView};
+use root::{MainPanel, SearchResults};

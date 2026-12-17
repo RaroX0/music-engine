@@ -1,7 +1,7 @@
 //! Repository implementations backed by Spotify's metadata service.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
@@ -10,9 +10,11 @@ use librespot::metadata::{self as meta, Metadata};
 use librespot::protocol::playlist4_external::SelectedListContent;
 use protobuf::Message;
 use rusty_models::{Album, Artist, Playlist, PlaylistId, Track, TrackId};
-use rusty_repositories::{PlaylistRepository, RepositoryError, RepositoryResult, TrackRepository};
+use rusty_repositories::{
+    PlaylistRepository, RepositoryError, RepositoryResult, SavedTrackRepository, TrackRepository,
+};
 
-use crate::SpotifySession;
+use crate::{SpotifySession, WebApi};
 
 /// How many metadata requests run at once.
 const CONCURRENCY: usize = 16;
@@ -23,6 +25,21 @@ pub struct SpotifyCatalog {
     spotify: SpotifySession,
     tracks: Mutex<HashMap<TrackId, Track>>,
     playlists: Mutex<Option<Vec<Playlist>>>,
+    web: RwLock<WebState>,
+    saved: Mutex<Option<Vec<Track>>>,
+}
+
+/// Whether search and saved tracks (which need the Web API) can be used yet.
+#[derive(Clone)]
+pub enum WebState {
+    /// No `CLIENT_ID` configured.
+    NotConfigured,
+    /// Waiting for the Web API sign-in.
+    Connecting,
+    /// The Web API sign-in failed.
+    Failed(String),
+    /// Ready to use.
+    Ready(Arc<WebApi>),
 }
 
 impl SpotifyCatalog {
@@ -32,6 +49,30 @@ impl SpotifyCatalog {
             spotify,
             tracks: Mutex::new(HashMap::new()),
             playlists: Mutex::new(None),
+            web: RwLock::new(WebState::NotConfigured),
+            saved: Mutex::new(None),
+        }
+    }
+
+    /// Records where the Web API connection stands.
+    pub fn set_web(&self, state: WebState) {
+        if let Ok(mut web) = self.web.write() {
+            *web = state;
+        }
+    }
+
+    fn web(&self) -> RepositoryResult<Arc<WebApi>> {
+        match &*self.web.read().map_err(|_| poisoned())? {
+            WebState::Ready(web) => Ok(web.clone()),
+            WebState::Connecting => Err(RepositoryError::Backend(
+                "still signing in for search: finish in your browser".into(),
+            )),
+            WebState::Failed(e) => Err(RepositoryError::Backend(format!(
+                "search sign-in failed: {e}"
+            ))),
+            WebState::NotConfigured => Err(RepositoryError::Backend(
+                "search needs your Spotify developer app: add CLIENT_ID to .env".into(),
+            )),
         }
     }
 
@@ -120,9 +161,30 @@ impl TrackRepository for SpotifyCatalog {
         Ok(ids.iter().filter_map(|id| known.get(id).cloned()).collect())
     }
 
-    fn find_by_text(&self, _query: &str) -> RepositoryResult<Vec<Track>> {
-        // Catalog search needs the Web API; it arrives with the search screen.
-        Ok(Vec::new())
+    fn find_by_text(&self, query: &str) -> RepositoryResult<Vec<Track>> {
+        let found = self.web()?.search_tracks(query).map_err(backend)?;
+        let mut known = self.lock_tracks()?;
+        for track in &found {
+            known.insert(track.id.clone(), track.clone());
+        }
+        Ok(found)
+    }
+}
+
+impl SavedTrackRepository for SpotifyCatalog {
+    fn saved_tracks(&self) -> RepositoryResult<Vec<Track>> {
+        if let Some(saved) = self.saved.lock().map_err(|_| poisoned())?.clone() {
+            return Ok(saved);
+        }
+        let saved = self.web()?.saved_tracks().map_err(backend)?;
+        {
+            let mut known = self.lock_tracks()?;
+            for track in &saved {
+                known.insert(track.id.clone(), track.clone());
+            }
+        }
+        *self.saved.lock().map_err(|_| poisoned())? = Some(saved.clone());
+        Ok(saved)
     }
 }
 

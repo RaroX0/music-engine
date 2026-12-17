@@ -10,8 +10,10 @@ mod catalog;
 mod error;
 mod session;
 mod soloist;
+mod web;
 
-pub use catalog::SpotifyCatalog;
+pub use catalog::{SpotifyCatalog, WebState};
 pub use error::SpotifyError;
 pub use session::SpotifySession;
 pub use soloist::{SoloistConfig, SoloistPlayer};
+pub use web::{REDIRECT_URI as WEB_API_REDIRECT_URI, WebApi};

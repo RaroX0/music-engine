@@ -22,9 +22,11 @@ const TRACKS: &[(&str, &str, &str, u64)] = &[
     ("Clippy Says Hi", "Warn Lints", "Pedantic", 158),
 ];
 
+/// Track indexes into `TRACKS` that the sample user has saved ("liked").
+const SAVED: &[usize] = &[11, 8, 5, 3, 0];
+
 /// (playlist name, track indexes into `TRACKS`)
 const PLAYLISTS: &[(&str, &[usize])] = &[
-    ("Liked Songs", &[0, 3, 5, 8, 11]),
     ("Late Night Coding", &[0, 1, 2, 5, 6, 7]),
     ("Chill Monsoon", &[8, 9, 10, 4]),
     ("Daily Mix 1", &[3, 4, 11, 1, 9]),
@@ -69,5 +71,6 @@ pub fn sample_catalog() -> InMemoryCatalog {
         })
         .collect();
 
-    InMemoryCatalog::new(tracks, playlists)
+    let saved = SAVED.iter().map(|&i| tracks[i].id.clone()).collect();
+    InMemoryCatalog::new(tracks, playlists).with_saved(saved)
 }

@@ -12,6 +12,7 @@ rusty-repositories.workspace = true
 rusty-services.workspace = true
 rusty-spotify.workspace = true
 thiserror.workspace = true
+log = "0.4"
 
 [lints]
 workspace = true

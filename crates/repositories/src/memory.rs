@@ -7,7 +7,9 @@ use std::sync::RwLock;
 
 use rusty_models::{Playlist, PlaylistId, Track, TrackId};
 
-use crate::{PlaylistRepository, RepositoryError, RepositoryResult, TrackRepository};
+use crate::{
+    PlaylistRepository, RepositoryError, RepositoryResult, SavedTrackRepository, TrackRepository,
+};
 
 pub use sample::sample_catalog;
 
@@ -16,6 +18,7 @@ pub use sample::sample_catalog;
 pub struct InMemoryCatalog {
     tracks: RwLock<HashMap<TrackId, Track>>,
     playlists: RwLock<Vec<Playlist>>,
+    saved: RwLock<Vec<TrackId>>,
 }
 
 impl InMemoryCatalog {
@@ -24,7 +27,23 @@ impl InMemoryCatalog {
         Self {
             tracks: RwLock::new(tracks.into_iter().map(|t| (t.id.clone(), t)).collect()),
             playlists: RwLock::new(playlists),
+            saved: RwLock::default(),
         }
+    }
+
+    /// Marks these tracks as saved ("liked"), most recent first.
+    pub fn with_saved(self, saved: Vec<TrackId>) -> Self {
+        Self {
+            saved: RwLock::new(saved),
+            ..self
+        }
+    }
+}
+
+impl SavedTrackRepository for InMemoryCatalog {
+    fn saved_tracks(&self) -> RepositoryResult<Vec<Track>> {
+        let ids = self.saved.read().map_err(poisoned)?.clone();
+        self.get_many(&ids)
     }
 }
 
@@ -59,7 +78,8 @@ impl TrackRepository for InMemoryCatalog {
             })
             .cloned()
             .collect();
-        found.sort_by(|a, b| a.id.cmp(&b.id));
+        // Title matches first, then by id so results are stable.
+        found.sort_by_key(|t| (!t.name.to_lowercase().contains(&needle), t.id.clone()));
         Ok(found)
     }
 }

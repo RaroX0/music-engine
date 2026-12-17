@@ -53,9 +53,14 @@ fn backend_from_args() -> Backend {
         data_dir: config_dir.join("soloist"),
         device_name: "Spotify Rusty".into(),
     };
+    // Search and Liked Songs use the Web API through your own developer app.
+    let web_client_id = std::env::var("CLIENT_ID")
+        .ok()
+        .filter(|id| !id.trim().is_empty());
     Backend::Spotify {
         cache_dir: config_dir,
         soloist: Box::new(soloist),
+        web_client_id,
     }
 }
 

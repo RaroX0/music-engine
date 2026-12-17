@@ -12,8 +12,14 @@ pub trait TrackRepository: Send + Sync {
         ids.iter().map(|id| self.get(id)).collect()
     }
 
-    /// Raw text match over track name, artist and album. No ranking.
+    /// Tracks matching free text (name, artist, album), most relevant first.
     fn find_by_text(&self, query: &str) -> RepositoryResult<Vec<Track>>;
+}
+
+/// Loads the user's saved ("liked") tracks.
+pub trait SavedTrackRepository: Send + Sync {
+    /// Saved tracks, most recently saved first.
+    fn saved_tracks(&self) -> RepositoryResult<Vec<Track>>;
 }
 
 /// Loads and stores playlists.

@@ -12,9 +12,9 @@ use std::sync::Arc;
 use rusty_models::{PlaybackContext, PlaybackState, Playlist, PlaylistId, Track};
 use rusty_repositories::memory::sample_catalog;
 use rusty_services::{LibraryService, PlaybackService, Player, SilentPlayer};
-use rusty_spotify::{SoloistPlayer, SpotifyCatalog, SpotifySession};
+use rusty_spotify::{SoloistPlayer, SpotifyCatalog, SpotifySession, WebApi, WebState};
 
-pub use rusty_spotify::SoloistConfig;
+pub use rusty_spotify::{SoloistConfig, WEB_API_REDIRECT_URI};
 
 pub use error::{ApiError, ApiResult};
 
@@ -40,19 +40,50 @@ impl Api {
     /// wireframe until Spotify sign-in and librespot are wired in.
     pub fn wireframe() -> Self {
         let catalog = Arc::new(sample_catalog());
-        Self::from_parts(catalog.clone(), catalog, Arc::new(SilentPlayer))
+        Self::from_parts(
+            catalog.clone(),
+            catalog.clone(),
+            catalog,
+            Arc::new(SilentPlayer),
+        )
     }
 
     /// Signs in to Spotify (cached credentials, else the browser sign-in page)
     /// and builds an API backed by your real library, with Spotify Soloist
     /// playing the audio. Blocks until connected, so call it off the UI
     /// thread. Credentials are cached in `cache_dir`.
-    pub fn connect_spotify(cache_dir: &Path, soloist: &SoloistConfig) -> ApiResult<Self> {
+    ///
+    /// Search and Liked Songs use the Spotify Web API through the user's own
+    /// developer app (`web_client_id`). That sign-in runs in the background,
+    /// so the library shows up without waiting for it.
+    pub fn connect_spotify(
+        cache_dir: &Path,
+        soloist: &SoloistConfig,
+        web_client_id: Option<String>,
+    ) -> ApiResult<Self> {
         let session = SpotifySession::connect(cache_dir)?;
         let player = Arc::new(SoloistPlayer::start(&session, soloist)?);
         let account = session.username();
-        let catalog = Arc::new(SpotifyCatalog::new(session));
-        let mut api = Self::from_parts(catalog.clone(), catalog, player);
+        let catalog = Arc::new(SpotifyCatalog::new(session.clone()));
+        if let Some(client_id) = web_client_id {
+            catalog.set_web(WebState::Connecting);
+            let catalog = catalog.clone();
+            let cache_dir = cache_dir.to_owned();
+            std::thread::Builder::new()
+                .name("web-api-sign-in".into())
+                .spawn(move || {
+                    let state = match WebApi::connect(&session, &client_id, &cache_dir) {
+                        Ok(web) => WebState::Ready(web),
+                        Err(e) => {
+                            log::warn!("Web API sign-in failed: {e}");
+                            WebState::Failed(e.to_string())
+                        }
+                    };
+                    catalog.set_web(state);
+                })
+                .map_err(|e| rusty_spotify::SpotifyError::Setup(e.to_string()))?;
+        }
+        let mut api = Self::from_parts(catalog.clone(), catalog.clone(), catalog, player);
         api.account = Some(account);
         Ok(api)
     }
@@ -66,12 +97,13 @@ impl Api {
     pub fn from_parts(
         tracks: Arc<dyn rusty_repositories::TrackRepository>,
         playlists: Arc<dyn rusty_repositories::PlaylistRepository>,
+        saved: Arc<dyn rusty_repositories::SavedTrackRepository>,
         player: Arc<dyn Player>,
     ) -> Self {
         let playback = Arc::new(PlaybackService::new(player));
         playback.attach();
         Self {
-            library: Arc::new(LibraryService::new(tracks, playlists)),
+            library: Arc::new(LibraryService::new(tracks, playlists, saved)),
             playback,
             account: None,
         }

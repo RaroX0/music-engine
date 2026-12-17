@@ -1,16 +1,21 @@
-//! Left column: search placeholder and the user's playlists.
+//! Left column: the search box and the user's playlists.
 
-use gpui::{Context, FontWeight, IntoElement, div, prelude::*};
+use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*};
 
-use super::RootView;
+use super::{MainPanel, RootView, search};
 use crate::theme::Theme;
 
 pub(super) fn render(
     view: &RootView,
     theme: &Theme,
+    window: &Window,
     cx: &mut Context<RootView>,
 ) -> impl IntoElement {
-    let selected_id = view.selected.as_ref().map(|s| s.playlist.id.clone());
+    // No playlist is highlighted while search results are showing.
+    let selected_id = match view.panel {
+        MainPanel::Playlist => view.selected.as_ref().map(|s| s.playlist.id.clone()),
+        MainPanel::Search(_) => None,
+    };
 
     let rows = view.playlists.iter().enumerate().map(|(i, playlist)| {
         let id = playlist.id.clone();
@@ -30,6 +35,8 @@ pub(super) fn render(
             .child(playlist.name.clone())
             .on_click(cx.listener(move |this, _, _, cx| this.select_playlist(id.clone(), cx)))
     });
+    // Built up front: the search box below needs `cx` too.
+    let rows: Vec<_> = rows.collect();
 
     div()
         .w(theme.sidebar_width)
@@ -55,17 +62,7 @@ pub(super) fn render(
                 )
             },
         )
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .mb_2()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .text_color(theme.text_muted)
-                .child("Search (coming soon)"),
-        )
+        .child(search::search_box(view, theme, window, cx))
         .child(
             div()
                 .px_3()
