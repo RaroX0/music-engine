@@ -96,6 +96,10 @@ impl PlaybackService {
                 Ok(())
             }
             PlayerEvent::EndOfTrack | PlayerEvent::Unavailable => self.next(),
+            PlayerEvent::Notice(notice) => {
+                self.lock()?.state.notice = notice;
+                Ok(())
+            }
         }
     }
 

@@ -53,6 +53,8 @@ pub struct PlaybackState {
     pub repeat: RepeatMode,
     /// Source of the queue.
     pub context: Option<PlaybackContext>,
+    /// Message from the audio engine the user should see (e.g. pairing needed).
+    pub notice: Option<String>,
 }
 
 impl PlaybackState {

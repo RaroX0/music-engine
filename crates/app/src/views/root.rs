@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*};
-use rusty_api::{Api, ApiResult, PlaylistView};
+use rusty_api::{Api, ApiResult, PlaylistView, SoloistConfig};
 use rusty_models::{PlaybackState, Playlist, PlaylistId};
 
 use super::{now_playing, sidebar, status, track_list};
@@ -22,6 +22,8 @@ pub enum Backend {
     Spotify {
         /// Folder for cached credentials.
         cache_dir: PathBuf,
+        /// How to start the Soloist audio engine.
+        soloist: Box<SoloistConfig>,
     },
 }
 
@@ -59,10 +61,10 @@ impl RootView {
 
         match backend {
             Backend::Demo => view.on_connected(Ok(Api::wireframe()), cx),
-            Backend::Spotify { cache_dir } => {
+            Backend::Spotify { cache_dir, soloist } => {
                 let task = cx
                     .background_executor()
-                    .spawn(async move { Api::connect_spotify(&cache_dir) });
+                    .spawn(async move { Api::connect_spotify(&cache_dir, &soloist) });
                 cx.spawn(async move |this, cx| {
                     let result = task.await;
                     let _ = this.update(cx, |view, cx| view.on_connected(result, cx));
@@ -75,8 +77,11 @@ impl RootView {
             loop {
                 cx.background_executor().timer(TICK).await;
                 let still_open = this.update(cx, |view, cx| {
-                    if view.playback.is_playing {
-                        view.refresh_playback();
+                    // Engine events (position, pairing notices) arrive on
+                    // another thread; poll the cheap snapshot to pick them up.
+                    let before = view.playback.clone();
+                    view.refresh_playback();
+                    if view.playback != before {
                         cx.notify();
                     }
                 });

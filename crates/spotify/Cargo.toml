@@ -1,6 +1,6 @@
 [package]
 name = "rusty-spotify"
-description = "Spotify adapters: librespot session, sign-in, catalog repository and audio engine."
+description = "Spotify adapters: librespot sign-in and catalog, Spotify Soloist audio."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,11 +11,14 @@ rusty-models.workspace = true
 rusty-repositories.workspace = true
 rusty-services.workspace = true
 thiserror.workspace = true
-librespot = { version = "0.8.0", default-features = false, features = ["rodio-backend", "rustls-tls-webpki-roots"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
+librespot = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net"] }
 futures-util = "0.3"
 protobuf = "3.7"
 log = "0.4"
+tokio-tungstenite = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [lints]
 workspace = true

@@ -11,7 +11,7 @@ use thiserror::Error;
 pub struct PlayerError(pub String);
 
 /// Something the audio engine reports back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayerEvent {
     /// Audio is playing from this position.
     Playing {
@@ -27,6 +27,8 @@ pub enum PlayerEvent {
     EndOfTrack,
     /// The track couldn't be loaded (region lock, removed, etc.).
     Unavailable,
+    /// A message for the user from the engine, or `None` to clear it.
+    Notice(Option<String>),
 }
 
 /// Callback that receives [`PlayerEvent`]s. Called from an engine thread.

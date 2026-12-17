@@ -21,8 +21,9 @@ crates/
   models/        Core models. Plain data types, no I/O, no async.
   repositories/  Raw data access. One trait per aggregate + implementations.
   services/      Business logic. Uses repository traits, never concrete storage.
-  spotify/       Spotify adapters (librespot): sign-in, catalog repository, audio
-                 engine. Implements traits from repositories/services.
+  spotify/       Spotify adapters: librespot for sign-in and catalog metadata,
+                 Spotify Soloist (child process + local WebSocket) for audio.
+                 Implements traits from repositories/services.
   api/           Internal API. The single entry point for every front end.
   app/           GPUI desktop app (binary). Presentation only.
 ```
@@ -73,6 +74,8 @@ app ──▶ api ──▶ services ──▶ repositories ──▶ models
 - Prefer small, focused crates and modules over large files (aim under ~400 lines).
 - `Cargo.lock` pins `vergen` to 9.0.x: newer releases break librespot-core's
   build script. Don't `cargo update` it without checking.
+- Don't use librespot for audio: Spotify refuses its audio keys for many
+  accounts (librespot #1649), including the owner's. Audio goes through Soloist.
 - Blocking calls (anything touching Spotify) run on the GPUI background
   executor, never on the UI thread.
 - New dependencies need a reason in the PR description. Prefer well-maintained crates.
