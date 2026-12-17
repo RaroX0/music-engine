@@ -150,6 +150,11 @@ impl LibraryService {
         Ok(self.playlists.remove_tracks(id, tracks)?)
     }
 
+    /// Loads songs by id, in the order given (unknown ids are skipped).
+    pub fn tracks(&self, ids: &[TrackId]) -> ServiceResult<Vec<Track>> {
+        Ok(self.tracks.get_many(ids)?)
+    }
+
     /// Playlists the user can add songs to, in library order.
     pub fn editable_playlists(&self) -> ServiceResult<Vec<Playlist>> {
         Ok(self.playlists()?.into_iter().filter(|p| p.owned).collect())

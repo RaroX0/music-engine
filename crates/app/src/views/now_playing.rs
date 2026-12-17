@@ -10,7 +10,7 @@ use gpui::{
 use rusty_api::{Api, ApiResult};
 use rusty_models::RepeatMode;
 
-use super::{RootView, Slider};
+use super::{MainPanel, RootView, Slider};
 use crate::theme::Theme;
 
 fn control(
@@ -141,6 +141,7 @@ pub(super) fn render(
         Some((Slider::Volume, value)) => value,
         _ => state.volume,
     };
+    let queue_open = matches!(view.panel, MainPanel::Queue);
     let volume_controls = div()
         .w(px(260.))
         .flex_shrink_0()
@@ -148,6 +149,26 @@ pub(super) fn render(
         .justify_end()
         .items_center()
         .gap_2()
+        .child(
+            div()
+                .id("queue-toggle")
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_xs()
+                .text_color(if queue_open { theme.accent } else { theme.text })
+                .hover(|d| d.bg(theme.hover))
+                .child("Queue")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.panel = if matches!(view.panel, MainPanel::Queue) {
+                        MainPanel::Playlist
+                    } else {
+                        MainPanel::Queue
+                    };
+                    cx.notify();
+                })),
+        )
         .child(div().w(px(120.)).flex().child(slider(
             Slider::Volume,
             state.volume,

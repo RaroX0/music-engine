@@ -298,6 +298,32 @@ impl RootView {
         );
     }
 
+    fn queue_songs(&mut self, tracks: Vec<TrackId>, next: bool, cx: &mut Context<Self>) {
+        self.song_menu = None;
+        self.in_background(
+            cx,
+            move |api| {
+                if next {
+                    api.play_next(&tracks)
+                } else {
+                    api.add_to_queue(&tracks)
+                }
+            },
+            move |view, result, cx| {
+                if view.report(&result, cx) {
+                    view.flash(
+                        if next {
+                            "Playing next"
+                        } else {
+                            "Added to queue"
+                        },
+                        cx,
+                    );
+                }
+            },
+        );
+    }
+
     fn remove_from(&mut self, id: PlaylistId, tracks: Vec<TrackId>, cx: &mut Context<Self>) {
         self.song_menu = None;
         self.in_background(
@@ -351,6 +377,18 @@ pub(super) fn song_menu(
             view.song_menu = None;
             cx.notify();
         }));
+
+    let tracks = menu.tracks.clone();
+    list =
+        list.child(item(("menu-play-next", 0), "Play next".into()).on_click(
+            cx.listener(move |view, _, _, cx| view.queue_songs(tracks.clone(), true, cx)),
+        ));
+    let tracks = menu.tracks.clone();
+    list = list
+        .child(item(("menu-add-queue", 0), "Add to queue".into()).on_click(
+            cx.listener(move |view, _, _, cx| view.queue_songs(tracks.clone(), false, cx)),
+        ))
+        .child(div().my_1().h(px(1.)).bg(theme.border));
 
     if let Some(from) = menu.remove_from.clone() {
         let tracks = menu.tracks.clone();

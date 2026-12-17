@@ -3,6 +3,7 @@
 mod attribution;
 mod library;
 mod now_playing;
+mod queue;
 mod root;
 mod search;
 mod sidebar;
