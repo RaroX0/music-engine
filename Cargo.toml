@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+rusty-models = { path = "crates/models" }
+rusty-repositories = { path = "crates/repositories" }
+rusty-services = { path = "crates/services" }
+rusty-api = { path = "crates/api" }
+thiserror = "2"
+anyhow = "1"
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"

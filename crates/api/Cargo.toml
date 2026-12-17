@@ -1,0 +1,16 @@
+[package]
+name = "rusty-api"
+description = "Internal API: the single entry point every front end talks to."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusty-models.workspace = true
+rusty-repositories.workspace = true
+rusty-services.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

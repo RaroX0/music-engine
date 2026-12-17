@@ -1,0 +1,49 @@
+//! Abstraction over the audio engine (librespot later, silent for now).
+
+use std::time::Duration;
+
+use rusty_models::Track;
+use thiserror::Error;
+
+/// Errors raised by an audio engine.
+#[derive(Debug, Error)]
+#[error("player error: {0}")]
+pub struct PlayerError(pub String);
+
+/// Something that can play audio. Services own the queue; the player only
+/// plays what it's told.
+pub trait Player: Send + Sync {
+    /// Loads a track and starts playing it from the beginning.
+    fn load(&self, track: &Track) -> Result<(), PlayerError>;
+    /// Resumes playback.
+    fn play(&self) -> Result<(), PlayerError>;
+    /// Pauses playback.
+    fn pause(&self) -> Result<(), PlayerError>;
+    /// Jumps to a position in the current track.
+    fn seek(&self, position: Duration) -> Result<(), PlayerError>;
+    /// Sets output volume from 0.0 to 1.0.
+    fn set_volume(&self, volume: f32) -> Result<(), PlayerError>;
+}
+
+/// A player that accepts every command and makes no sound. Used by the
+/// wireframe and in tests until the librespot engine lands.
+#[derive(Debug, Default)]
+pub struct SilentPlayer;
+
+impl Player for SilentPlayer {
+    fn load(&self, _track: &Track) -> Result<(), PlayerError> {
+        Ok(())
+    }
+    fn play(&self) -> Result<(), PlayerError> {
+        Ok(())
+    }
+    fn pause(&self) -> Result<(), PlayerError> {
+        Ok(())
+    }
+    fn seek(&self, _position: Duration) -> Result<(), PlayerError> {
+        Ok(())
+    }
+    fn set_volume(&self, _volume: f32) -> Result<(), PlayerError> {
+        Ok(())
+    }
+}

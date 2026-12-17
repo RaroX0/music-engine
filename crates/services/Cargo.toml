@@ -1,0 +1,15 @@
+[package]
+name = "rusty-services"
+description = "Business logic for Spotify Rusty, built on repository traits."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusty-models.workspace = true
+rusty-repositories.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

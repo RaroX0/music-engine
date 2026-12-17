@@ -1,0 +1,143 @@
+//! Internal API for Spotify Rusty.
+//!
+//! [`Api`] is the only thing front ends (the GPUI app now, a Discord bot
+//! later) talk to. It builds the object graph (repositories → services) and
+//! exposes queries and commands in front-end friendly shapes.
+
+mod error;
+
+use std::sync::Arc;
+
+use rusty_models::{PlaybackContext, PlaybackState, Playlist, PlaylistId, Track};
+use rusty_repositories::memory::sample_catalog;
+use rusty_services::{LibraryService, PlaybackService, Player, SilentPlayer};
+
+pub use error::{ApiError, ApiResult};
+
+/// A playlist and its tracks, ready to display.
+#[derive(Debug, Clone)]
+pub struct PlaylistView {
+    /// The playlist itself.
+    pub playlist: Playlist,
+    /// Its tracks in order.
+    pub tracks: Vec<Track>,
+}
+
+/// Facade over every service. Cheap to clone and safe to share across threads.
+#[derive(Clone)]
+pub struct Api {
+    library: Arc<LibraryService>,
+    playback: Arc<PlaybackService>,
+}
+
+impl Api {
+    /// Builds an API backed by sample data and a silent player. Used by the
+    /// wireframe until Spotify sign-in and librespot are wired in.
+    pub fn wireframe() -> Self {
+        let catalog = Arc::new(sample_catalog());
+        Self::from_parts(catalog.clone(), catalog, Arc::new(SilentPlayer))
+    }
+
+    /// Builds an API from explicit storage and engine implementations.
+    pub fn from_parts(
+        tracks: Arc<dyn rusty_repositories::TrackRepository>,
+        playlists: Arc<dyn rusty_repositories::PlaylistRepository>,
+        player: Arc<dyn Player>,
+    ) -> Self {
+        Self {
+            library: Arc::new(LibraryService::new(tracks, playlists)),
+            playback: Arc::new(PlaybackService::new(player)),
+        }
+    }
+
+    // ---- Queries -------------------------------------------------------
+
+    /// Playlists in the user's library.
+    pub fn playlists(&self) -> ApiResult<Vec<Playlist>> {
+        Ok(self.library.playlists()?)
+    }
+
+    /// A playlist with its tracks.
+    pub fn playlist(&self, id: &PlaylistId) -> ApiResult<PlaylistView> {
+        let (playlist, tracks) = self.library.playlist_with_tracks(id)?;
+        Ok(PlaylistView { playlist, tracks })
+    }
+
+    /// Track search.
+    pub fn search(&self, query: &str) -> ApiResult<Vec<Track>> {
+        Ok(self.library.search(query)?)
+    }
+
+    /// What's playing right now.
+    pub fn playback_state(&self) -> ApiResult<PlaybackState> {
+        Ok(self.playback.state()?)
+    }
+
+    /// The current play queue.
+    pub fn queue(&self) -> ApiResult<Vec<Track>> {
+        Ok(self.playback.queue()?)
+    }
+
+    // ---- Commands ------------------------------------------------------
+
+    /// Plays a playlist starting at `index`.
+    pub fn play_playlist(&self, id: &PlaylistId, index: usize) -> ApiResult<()> {
+        let (playlist, tracks) = self.library.playlist_with_tracks(id)?;
+        self.playback
+            .play_queue(tracks, index, PlaybackContext::Playlist(playlist.id))?;
+        Ok(())
+    }
+
+    /// Plays an arbitrary list of tracks (e.g. search results) from `index`.
+    pub fn play_tracks(&self, tracks: Vec<Track>, index: usize) -> ApiResult<()> {
+        self.playback
+            .play_queue(tracks, index, PlaybackContext::Adhoc)?;
+        Ok(())
+    }
+
+    /// Play/pause.
+    pub fn toggle_play(&self) -> ApiResult<()> {
+        Ok(self.playback.toggle_play()?)
+    }
+
+    /// Next track.
+    pub fn next(&self) -> ApiResult<()> {
+        Ok(self.playback.next()?)
+    }
+
+    /// Previous track or restart.
+    pub fn previous(&self) -> ApiResult<()> {
+        Ok(self.playback.previous()?)
+    }
+
+    /// Sets volume from 0.0 to 1.0.
+    pub fn set_volume(&self, volume: f32) -> ApiResult<()> {
+        Ok(self.playback.set_volume(volume)?)
+    }
+
+    /// Toggles shuffle.
+    pub fn toggle_shuffle(&self) -> ApiResult<()> {
+        Ok(self.playback.toggle_shuffle()?)
+    }
+
+    /// Cycles repeat mode.
+    pub fn cycle_repeat(&self) -> ApiResult<()> {
+        Ok(self.playback.cycle_repeat()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playing_a_playlist_sets_context() -> ApiResult<()> {
+        let api = Api::wireframe();
+        let first = api.playlists()?.remove(0);
+        api.play_playlist(&first.id, 0)?;
+        let state = api.playback_state()?;
+        assert!(state.is_playing);
+        assert_eq!(state.context, Some(PlaybackContext::Playlist(first.id)));
+        Ok(())
+    }
+}
