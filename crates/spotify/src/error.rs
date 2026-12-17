@@ -1,0 +1,18 @@
+use thiserror::Error;
+
+/// Errors from signing in or talking to Spotify.
+#[derive(Debug, Error)]
+pub enum SpotifyError {
+    /// Browser sign-in failed or was cancelled.
+    #[error("Spotify sign-in failed: {0}")]
+    SignIn(String),
+    /// Connecting the session failed.
+    #[error("couldn't connect to Spotify: {0}")]
+    Connect(String),
+    /// The audio output couldn't be opened.
+    #[error("no audio output available: {0}")]
+    Audio(String),
+    /// Local setup failed (cache dir, runtime).
+    #[error("local setup failed: {0}")]
+    Setup(String),
+}

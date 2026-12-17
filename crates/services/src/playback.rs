@@ -1,11 +1,11 @@
 //! Queue and transport rules: play, pause, next, previous, repeat.
 
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::{Duration, Instant};
 
 use rusty_models::{PlaybackContext, PlaybackState, RepeatMode, Track};
 
-use crate::{Player, ServiceError, ServiceResult};
+use crate::{Player, PlayerEvent, ServiceError, ServiceResult};
 
 /// Pressing "previous" later than this restarts the track instead.
 const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
@@ -15,6 +15,28 @@ struct Inner {
     queue: Vec<Track>,
     index: usize,
     state: PlaybackState,
+    /// When `state.position` was last set while playing; used to extrapolate.
+    anchor: Option<Instant>,
+}
+
+impl Inner {
+    fn live_position(&self) -> Duration {
+        let mut position = self.state.position;
+        if self.state.is_playing
+            && let Some(anchor) = self.anchor
+        {
+            position += anchor.elapsed();
+        }
+        match &self.state.current {
+            Some(track) => position.min(track.duration),
+            None => position,
+        }
+    }
+
+    fn set_position(&mut self, position: Duration) {
+        self.state.position = position;
+        self.anchor = self.state.is_playing.then(Instant::now);
+    }
 }
 
 /// Owns the play queue and drives the [`Player`].
@@ -45,9 +67,48 @@ impl PlaybackService {
             .map_err(|_| ServiceError::StateUnavailable)
     }
 
-    /// Current playback snapshot.
+    /// Subscribes this service to the player's events so the queue advances
+    /// when a track ends. Call once after wrapping the service in an `Arc`.
+    pub fn attach(self: &Arc<Self>) {
+        let weak: Weak<Self> = Arc::downgrade(self);
+        self.player.set_event_handler(Box::new(move |event| {
+            if let Some(service) = weak.upgrade() {
+                // Errors here have no caller to return to; the next state
+                // read shows the outcome.
+                let _ = service.handle_event(event);
+            }
+        }));
+    }
+
+    /// Applies an engine event to the playback state.
+    pub fn handle_event(&self, event: PlayerEvent) -> ServiceResult<()> {
+        match event {
+            PlayerEvent::Playing { position } => {
+                let mut inner = self.lock()?;
+                inner.state.is_playing = true;
+                inner.set_position(position);
+                Ok(())
+            }
+            PlayerEvent::Paused { position } => {
+                let mut inner = self.lock()?;
+                inner.state.is_playing = false;
+                inner.set_position(position);
+                Ok(())
+            }
+            PlayerEvent::EndOfTrack | PlayerEvent::Unavailable => self.next(),
+            PlayerEvent::Notice(notice) => {
+                self.lock()?.state.notice = notice;
+                Ok(())
+            }
+        }
+    }
+
+    /// Current playback snapshot, with the position extrapolated while playing.
     pub fn state(&self) -> ServiceResult<PlaybackState> {
-        Ok(self.lock()?.state.clone())
+        let inner = self.lock()?;
+        let mut state = inner.state.clone();
+        state.position = inner.live_position();
+        Ok(state)
     }
 
     /// Tracks in the queue, in play order.
@@ -80,12 +141,14 @@ impl PlaybackService {
         if inner.state.current.is_none() {
             return Ok(());
         }
+        let position = inner.live_position();
         if inner.state.is_playing {
             self.player.pause()?;
         } else {
             self.player.play()?;
         }
         inner.state.is_playing = !inner.state.is_playing;
+        inner.set_position(position);
         Ok(())
     }
 
@@ -105,7 +168,7 @@ impl PlaybackService {
             None => {
                 self.player.pause()?;
                 inner.state.is_playing = false;
-                inner.state.position = Duration::ZERO;
+                inner.set_position(Duration::ZERO);
                 Ok(())
             }
         }
@@ -117,9 +180,9 @@ impl PlaybackService {
         if inner.queue.is_empty() {
             return Ok(());
         }
-        if inner.state.position > RESTART_THRESHOLD || inner.index == 0 {
+        if inner.live_position() > RESTART_THRESHOLD || inner.index == 0 {
             self.player.seek(Duration::ZERO)?;
-            inner.state.position = Duration::ZERO;
+            inner.set_position(Duration::ZERO);
             return Ok(());
         }
         let i = inner.index - 1;
@@ -157,8 +220,8 @@ impl PlaybackService {
         self.player.load(&track)?;
         inner.index = index;
         inner.state.current = Some(track);
-        inner.state.position = Duration::ZERO;
         inner.state.is_playing = true;
+        inner.set_position(Duration::ZERO);
         Ok(())
     }
 }
@@ -239,6 +302,26 @@ mod tests {
         assert!(!svc.state()?.is_playing);
         svc.toggle_play()?;
         assert!(svc.state()?.is_playing);
+        Ok(())
+    }
+
+    #[test]
+    fn end_of_track_advances_queue() -> ServiceResult<()> {
+        let svc = service_with(2, 0)?;
+        svc.handle_event(PlayerEvent::EndOfTrack)?;
+        assert_eq!(current_name(&svc)?.as_deref(), Some("Track 1"));
+        Ok(())
+    }
+
+    #[test]
+    fn paused_event_freezes_position() -> ServiceResult<()> {
+        let svc = service_with(1, 0)?;
+        svc.handle_event(PlayerEvent::Paused {
+            position: Duration::from_secs(42),
+        })?;
+        let state = svc.state()?;
+        assert!(!state.is_playing);
+        assert_eq!(state.position, Duration::from_secs(42));
         Ok(())
     }
 

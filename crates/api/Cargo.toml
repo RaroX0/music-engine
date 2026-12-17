@@ -10,6 +10,7 @@ publish.workspace = true
 rusty-models.workspace = true
 rusty-repositories.workspace = true
 rusty-services.workspace = true
+rusty-spotify.workspace = true
 thiserror.workspace = true
 
 [lints]

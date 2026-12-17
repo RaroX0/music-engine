@@ -158,7 +158,7 @@ pub(super) fn render(
             api.set_volume(volume + 0.1)
         }));
 
-    div()
+    let bar = div()
         .h(theme.player_height)
         .flex_shrink_0()
         .flex()
@@ -180,5 +180,22 @@ pub(super) fn render(
                 .child(transport)
                 .child(progress),
         )
-        .child(volume_controls)
+        .child(volume_controls);
+
+    let notice = state.notice.clone().or_else(|| view.error.clone());
+    div()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .when_some(notice, |d, text| {
+            d.child(
+                div()
+                    .px_4()
+                    .py_2()
+                    .bg(theme.selected)
+                    .text_color(theme.text)
+                    .child(text),
+            )
+        })
+        .child(bar)
 }

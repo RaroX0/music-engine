@@ -16,6 +16,8 @@ rusty-api.workspace = true
 anyhow.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+dirs = "6"
+dotenvy = "0.15"
 
 [lints]
 workspace = true
