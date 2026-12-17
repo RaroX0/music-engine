@@ -49,7 +49,14 @@ pub(super) fn render(
 
     let mut rows: Vec<gpui::AnyElement> = Vec::new();
 
-    rows.push(heading("NOW PLAYING".into()).into_any_element());
+    rows.push(
+        heading(if view.playback.autoplaying {
+            "NOW PLAYING · PICKED BY SPOTIFY AUTOPLAY".into()
+        } else {
+            "NOW PLAYING".into()
+        })
+        .into_any_element(),
+    );
     match &view.playback.current {
         Some(track) => rows.push(track_row(0, track, true, theme).into_any_element()),
         None => rows.push(
@@ -124,6 +131,68 @@ pub(super) fn render(
                 },
             ));
             rows.push(row.into_any_element());
+        }
+    }
+
+    // Spotify's autoplay: what it will play once the list runs out.
+    let autoplay_on = view.playback.autoplay;
+    rows.push(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(heading("THEN AUTOPLAY (SPOTIFY'S PICKS)".into()))
+            .child(
+                div()
+                    .id("autoplay-toggle")
+                    .px_3()
+                    .py_0p5()
+                    .rounded_full()
+                    .text_xs()
+                    .cursor_pointer()
+                    .when(autoplay_on, |d| {
+                        d.bg(theme.accent).text_color(theme.background)
+                    })
+                    .when(!autoplay_on, |d| {
+                        d.border_1()
+                            .border_color(theme.border)
+                            .text_color(theme.text_muted)
+                    })
+                    .hover(|d| d.opacity(0.85))
+                    .child(if autoplay_on {
+                        "Autoplay on"
+                    } else {
+                        "Autoplay off"
+                    })
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.command(cx, |api| api.toggle_autoplay());
+                    })),
+            )
+            .into_any_element(),
+    );
+    if !autoplay_on {
+        rows.push(
+            div()
+                .px_3()
+                .text_color(theme.text_muted)
+                .child("Playback stops when the list ends.")
+                .into_any_element(),
+        );
+    } else if queue.autoplay.is_empty() {
+        rows.push(
+            div()
+                .px_3()
+                .text_color(theme.text_muted)
+                .child("Spotify keeps playing similar songs when the list ends.")
+                .into_any_element(),
+        );
+    } else {
+        for (n, track) in queue.autoplay.iter().enumerate() {
+            rows.push(
+                track_row(20_000 + n, track, false, theme)
+                    .opacity(0.7)
+                    .into_any_element(),
+            );
         }
     }
 

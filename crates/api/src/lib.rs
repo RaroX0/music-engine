@@ -195,6 +195,11 @@ impl Api {
         Ok(self.playback.add_to_queue(tracks)?)
     }
 
+    /// Turns Spotify's autoplay on or off for when the list runs out.
+    pub fn toggle_autoplay(&self) -> ApiResult<()> {
+        Ok(self.playback.toggle_autoplay()?)
+    }
+
     /// Removes a song from the hand-made queue.
     pub fn remove_from_queue(&self, index: usize) -> ApiResult<()> {
         Ok(self.playback.remove_from_queue(index)?)

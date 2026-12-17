@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use self::lifetime::Lifetime;
-use self::protocol::{Command as WsCommand, Event, Status};
+use self::protocol::{Command as WsCommand, Event, Item, Status};
 use crate::{SpotifyError, SpotifySession};
 
 /// Shown until Soloist has a linked Spotify account.
@@ -179,6 +179,10 @@ impl Player for SoloistPlayer {
         self.send(WsCommand::Pause)
     }
 
+    fn skip_next(&self) -> Result<(), PlayerError> {
+        self.send(WsCommand::SkipNext)
+    }
+
     fn seek(&self, position: Duration) -> Result<(), PlayerError> {
         let position_ms = u64::try_from(position.as_millis()).unwrap_or(u64::MAX);
         self.send(WsCommand::Seek { position_ms })
@@ -195,6 +199,7 @@ impl Player for SoloistPlayer {
         }
         // Ask for a fresh snapshot so the new handler sees the current state.
         let _ = self.send(WsCommand::GetState);
+        let _ = self.send(WsCommand::GetQueue);
     }
 }
 
@@ -296,8 +301,8 @@ fn translate(
         } => {
             let mut out = status_events(status, &mut tracking, position.map(|p| p.now()));
             out.extend(volume.map(volume_event));
-            if let Some(uri) = item.and_then(|i| i.uri) {
-                out.extend(track_change(&uri, &mut tracking));
+            if let Some(item) = item {
+                out.extend(track_change(&item, &mut tracking));
             }
             out
         }
@@ -315,9 +320,15 @@ fn translate(
             }
         }
         Event::TrackChanged { item } => item
-            .and_then(|i| i.uri)
-            .map(|uri| track_change(&uri, &mut tracking))
+            .map(|item| track_change(&item, &mut tracking))
             .unwrap_or_default(),
+        Event::QueueChanged { upcoming } => vec![PlayerEvent::Autoplay(
+            upcoming
+                .iter()
+                .filter(|entry| entry.source == "autoplay")
+                .filter_map(|entry| entry.item.as_ref()?.to_track())
+                .collect(),
+        )],
         Event::Error { message } => {
             if message.contains("authentication") {
                 vec![PlayerEvent::Notice(Some(PAIRING_NOTICE.into()))]
@@ -354,13 +365,23 @@ fn status_events(
     }
 }
 
-fn track_change(uri: &str, tracking: &mut Tracking) -> Vec<PlayerEvent> {
+fn track_change(item: &Item, tracking: &mut Tracking) -> Vec<PlayerEvent> {
+    let Some(uri) = item.uri.as_deref() else {
+        return Vec::new();
+    };
     match &tracking.loaded_uri {
-        // Soloist moved past the track we loaded (e.g. autoplay): treat it as
-        // the end of ours so our queue picks the next one.
+        // Soloist moved past the track we loaded on its own (Spotify's
+        // autoplay, or a skip from the phone). Follow it; the queue decides
+        // whether to play its own next song instead.
         Some(loaded) if loaded != uri && tracking.started => {
-            tracking.started = false;
-            vec![PlayerEvent::EndOfTrack]
+            tracking.loaded_uri = Some(uri.to_owned());
+            match item.to_track() {
+                Some(track) => vec![PlayerEvent::Moved(track)],
+                None => {
+                    tracking.started = false;
+                    vec![PlayerEvent::EndOfTrack]
+                }
+            }
         }
         _ => Vec::new(),
     }

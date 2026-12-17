@@ -51,6 +51,10 @@ pub struct PlaybackState {
     pub shuffle: bool,
     /// Repeat behaviour.
     pub repeat: RepeatMode,
+    /// Whether Spotify's autoplay keeps the music going after the list ends.
+    pub autoplay: bool,
+    /// Whether the current song was picked by Spotify's autoplay.
+    pub autoplaying: bool,
     /// Source of the queue.
     pub context: Option<PlaybackContext>,
     /// Message from the audio engine the user should see (e.g. pairing needed).

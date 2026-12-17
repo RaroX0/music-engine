@@ -25,6 +25,11 @@ pub enum PlayerEvent {
     },
     /// The current track finished on its own.
     EndOfTrack,
+    /// The engine moved on to another song by itself: Spotify's autoplay
+    /// after our song ended, or a skip from another device.
+    Moved(Track),
+    /// Songs Spotify's autoplay has lined up after the current one.
+    Autoplay(Vec<Track>),
     /// The track couldn't be loaded (region lock, removed, etc.).
     Unavailable,
     /// A message for the user from the engine, or `None` to clear it.
@@ -46,6 +51,11 @@ pub trait Player: Send + Sync {
     fn play(&self) -> Result<(), PlayerError>;
     /// Pauses playback.
     fn pause(&self) -> Result<(), PlayerError>;
+    /// Skips to whatever the engine would play next (Spotify's autoplay
+    /// once our own list has run out).
+    fn skip_next(&self) -> Result<(), PlayerError> {
+        Ok(())
+    }
     /// Jumps to a position in the current track.
     fn seek(&self, position: Duration) -> Result<(), PlayerError>;
     /// Sets output volume from 0.0 to 1.0.

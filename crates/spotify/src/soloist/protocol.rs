@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use rusty_models::{Album, Artist, Track};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -10,11 +11,20 @@ use serde_json::{Value, json};
 #[derive(Debug, Clone)]
 pub(super) enum Command {
     GetState,
+    /// Asks for the upcoming songs (answered with `queue_changed`).
+    GetQueue,
     Activate,
-    Play { uri: Option<String> },
+    Play {
+        uri: Option<String>,
+    },
     Pause,
-    Seek { position_ms: u64 },
-    SetVolume { volume: u8 },
+    SkipNext,
+    Seek {
+        position_ms: u64,
+    },
+    SetVolume {
+        volume: u8,
+    },
 }
 
 impl Command {
@@ -23,9 +33,11 @@ impl Command {
         let mut frame = json!({ "type": "command" });
         let (name, extra): (&str, Option<(&str, Value)>) = match self {
             Self::GetState => ("get_state", None),
+            Self::GetQueue => ("get_queue", Some(("limit", json!(10)))),
             Self::Activate => ("activate", None),
             Self::Play { uri } => ("play", uri.clone().map(|u| ("uri", Value::from(u)))),
             Self::Pause => ("pause", None),
+            Self::SkipNext => ("skip_next", None),
             Self::Seek { position_ms } => ("seek", Some(("position_ms", json!(position_ms)))),
             Self::SetVolume { volume } => ("set_volume", Some(("volume", json!(volume)))),
         };
@@ -66,10 +78,117 @@ impl Position {
 }
 
 /// The part of Soloist's entity envelope we use.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub(super) struct Item {
     #[serde(default)]
     pub uri: Option<String>,
+    #[serde(default)]
+    pub decorations: Decorations,
+}
+
+/// Display data Soloist attaches to an entity. Every part is optional.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub(super) struct Decorations {
+    #[serde(default)]
+    identity: Option<Identity>,
+    #[serde(default)]
+    parent: Option<Parent>,
+    #[serde(default)]
+    creators: Vec<Parent>,
+    #[serde(default)]
+    playback: Option<PlaybackInfo>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct Identity {
+    #[serde(default)]
+    name: String,
+}
+
+/// A linked entity (album or artist), wrapped as `{"entity": {...}}`.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct Parent {
+    #[serde(default)]
+    entity: Option<Box<Item>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct PlaybackInfo {
+    #[serde(default)]
+    duration_ms: u64,
+}
+
+impl Item {
+    fn name(&self) -> String {
+        self.decorations
+            .identity
+            .as_ref()
+            .map(|i| i.name.clone())
+            .unwrap_or_default()
+    }
+
+    /// The id part of a `spotify:<kind>:<id>` URI.
+    fn id(&self, kind: &str) -> Option<String> {
+        let uri = self.uri.as_deref()?;
+        uri.strip_prefix("spotify:")?
+            .strip_prefix(kind)?
+            .strip_prefix(':')
+            .map(str::to_owned)
+    }
+
+    /// The track this entity describes, if it is one.
+    pub(super) fn to_track(&self) -> Option<Track> {
+        let id = self.id("track")?;
+        let artist = |p: &Parent| {
+            p.entity.as_ref().map(|e| Artist {
+                id: e.id("artist").unwrap_or_default().as_str().into(),
+                name: e.name(),
+            })
+        };
+        let artists: Vec<Artist> = self
+            .decorations
+            .creators
+            .iter()
+            .filter_map(artist)
+            .collect();
+        let album = self
+            .decorations
+            .parent
+            .as_ref()
+            .and_then(|p| p.entity.as_ref())
+            .map(|e| Album {
+                id: e.id("album").unwrap_or_default().as_str().into(),
+                name: e.name(),
+                artists: artists.clone(),
+            })
+            .unwrap_or_else(|| Album {
+                id: "".into(),
+                name: String::new(),
+                artists: artists.clone(),
+            });
+        Some(Track {
+            id: id.as_str().into(),
+            name: self.name(),
+            artists,
+            album,
+            duration: Duration::from_millis(
+                self.decorations
+                    .playback
+                    .as_ref()
+                    .map_or(0, |p| p.duration_ms),
+            ),
+        })
+    }
+}
+
+/// One entry of Soloist's play queue.
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct QueueEntry {
+    /// `context`, `queue` or `autoplay`.
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub item: Option<Item>,
 }
 
 /// Events from Soloist.
@@ -101,6 +220,10 @@ pub(super) enum Event {
         #[serde(default)]
         item: Option<Item>,
     },
+    QueueChanged {
+        #[serde(default)]
+        upcoming: Vec<QueueEntry>,
+    },
     Error {
         message: String,
     },
@@ -122,6 +245,34 @@ mod tests {
         assert_eq!(value["type"], "command");
         assert_eq!(value["command"], "play");
         assert_eq!(value["uri"], "spotify:track:abc");
+    }
+
+    #[test]
+    fn reads_a_track_from_its_decorations() {
+        let item: Item = serde_json::from_str(
+            r#"{"uri":"spotify:track:t1","entity_type":"track","decorations":{
+                "identity":{"name":"Song"},
+                "parent":{"entity":{"uri":"spotify:album:al","decorations":{"identity":{"name":"Album"}}}},
+                "creators":[{"entity":{"uri":"spotify:artist:ar","decorations":{"identity":{"name":"Band"}}}}],
+                "playback":{"duration_ms":220125}}}"#,
+        )
+        .unwrap_or_default();
+        let track = item.to_track();
+        assert_eq!(track.as_ref().map(|t| t.name.as_str()), Some("Song"));
+        assert_eq!(track.as_ref().map(|t| t.album.name.as_str()), Some("Album"));
+        assert_eq!(
+            track.as_ref().map(Track::artist_line).as_deref(),
+            Some("Band")
+        );
+        assert_eq!(
+            track.map(|t| t.duration),
+            Some(Duration::from_millis(220_125))
+        );
+        let episode = Item {
+            uri: Some("spotify:episode:e".into()),
+            ..Item::default()
+        };
+        assert!(episode.to_track().is_none());
     }
 
     #[test]
@@ -149,7 +300,7 @@ mod tests {
             }
         ));
 
-        let unknown: Event = serde_json::from_str(r#"{"type":"queue_changed","items":[]}"#)
+        let unknown: Event = serde_json::from_str(r#"{"type":"context_changed","context":{}}"#)
             .unwrap_or(Event::AuthState { logged_in: false });
         assert!(matches!(unknown, Event::Other));
     }
