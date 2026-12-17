@@ -5589,6 +5589,7 @@ dependencies = [
 name = "rusty-services"
 version = "0.1.0"
 dependencies = [
+ "fastrand",
  "rusty-models",
  "rusty-repositories",
  "thiserror 2.0.21",

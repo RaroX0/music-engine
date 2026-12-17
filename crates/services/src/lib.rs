@@ -11,7 +11,7 @@ mod player;
 
 pub use error::ServiceError;
 pub use library::LibraryService;
-pub use playback::PlaybackService;
+pub use playback::{PlaybackService, QueueSnapshot};
 pub use player::{Player, PlayerError, PlayerEvent, PlayerEventHandler, SilentPlayer};
 
 /// Result type returned by every service.

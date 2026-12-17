@@ -10,6 +10,7 @@ publish.workspace = true
 rusty-models.workspace = true
 rusty-repositories.workspace = true
 thiserror.workspace = true
+fastrand = "2"
 
 [lints]
 workspace = true

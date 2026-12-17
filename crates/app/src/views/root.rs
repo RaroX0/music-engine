@@ -9,7 +9,7 @@ use rusty_models::{PlaybackState, Playlist, PlaylistId, Track};
 
 use super::library::{Rename, SongMenu};
 
-use super::{library, now_playing, search, sidebar, status, track_list};
+use super::{library, now_playing, queue, search, sidebar, status, track_list};
 use crate::theme::Theme;
 
 /// How often the player bar refreshes its position.
@@ -59,6 +59,8 @@ pub(super) enum MainPanel {
     Playlist,
     /// Search results.
     Search(SearchResults),
+    /// What plays next.
+    Queue,
 }
 
 /// The draggable sliders in the player bar.
@@ -303,6 +305,7 @@ impl Render for RootView {
                             MainPanel::Search(results) => {
                                 search::results(self, results, &theme, cx).into_any_element()
                             }
+                            MainPanel::Queue => queue::render(self, &theme, cx).into_any_element(),
                         }),
                 )
                 .child(now_playing::render(self, &theme, cx))

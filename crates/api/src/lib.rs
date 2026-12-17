@@ -13,6 +13,8 @@ use rusty_models::{PlaybackContext, PlaybackState, Playlist, PlaylistId, Track, 
 use rusty_repositories::file::FilePins;
 use rusty_repositories::memory::sample_catalog;
 use rusty_services::{LibraryService, PlaybackService, Player, SilentPlayer};
+
+pub use rusty_services::QueueSnapshot;
 use rusty_spotify::{SoloistPlayer, SpotifyCatalog, SpotifySession, WebApi, WebState};
 
 pub use rusty_spotify::{SoloistConfig, WEB_API_REDIRECT_URI};
@@ -158,8 +160,8 @@ impl Api {
         Ok(self.playback.state()?)
     }
 
-    /// The current play queue.
-    pub fn queue(&self) -> ApiResult<Vec<Track>> {
+    /// What plays next: songs queued by hand, then the rest of the context.
+    pub fn queue(&self) -> ApiResult<QueueSnapshot> {
         Ok(self.playback.queue()?)
     }
 
@@ -171,6 +173,46 @@ impl Api {
         self.playback
             .play_queue(tracks, index, PlaybackContext::Playlist(playlist.id))?;
         Ok(())
+    }
+
+    /// Plays a playlist from the top (a random song when shuffle is on).
+    pub fn play_playlist_from_start(&self, id: &PlaylistId) -> ApiResult<()> {
+        let (playlist, tracks) = self.library.playlist_with_tracks(id)?;
+        self.playback
+            .play_from_start(tracks, PlaybackContext::Playlist(playlist.id))?;
+        Ok(())
+    }
+
+    /// Queues songs to play right after the current one.
+    pub fn play_next(&self, ids: &[TrackId]) -> ApiResult<()> {
+        let tracks = self.library.tracks(ids)?;
+        Ok(self.playback.play_next(tracks)?)
+    }
+
+    /// Queues songs after the ones already queued.
+    pub fn add_to_queue(&self, ids: &[TrackId]) -> ApiResult<()> {
+        let tracks = self.library.tracks(ids)?;
+        Ok(self.playback.add_to_queue(tracks)?)
+    }
+
+    /// Removes a song from the hand-made queue.
+    pub fn remove_from_queue(&self, index: usize) -> ApiResult<()> {
+        Ok(self.playback.remove_from_queue(index)?)
+    }
+
+    /// Empties the hand-made queue.
+    pub fn clear_queue(&self) -> ApiResult<()> {
+        Ok(self.playback.clear_queue()?)
+    }
+
+    /// Plays a queued song now.
+    pub fn skip_to_queued(&self, index: usize) -> ApiResult<()> {
+        Ok(self.playback.skip_to_queued(index)?)
+    }
+
+    /// Jumps to a later song in the current playlist or list.
+    pub fn skip_to_upcoming(&self, index: usize) -> ApiResult<()> {
+        Ok(self.playback.skip_to_upcoming(index)?)
     }
 
     /// Plays an arbitrary list of tracks (e.g. search results) from `index`.

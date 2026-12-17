@@ -257,6 +257,28 @@ fn actions(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl I
         return row;
     };
     let playlist = selected.playlist.clone();
+    let play_id = playlist.id.clone();
+    let row = row.child(
+        div()
+            .id("play-playlist")
+            .px_4()
+            .py_1()
+            .rounded_full()
+            .bg(theme.accent)
+            .text_color(theme.background)
+            .font_weight(FontWeight::BOLD)
+            .text_xs()
+            .cursor_pointer()
+            .hover(|d| d.opacity(0.85))
+            .child(if view.playback.shuffle {
+                "▶ Shuffle play"
+            } else {
+                "▶ Play"
+            })
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.command(cx, |api| api.play_playlist_from_start(&play_id));
+            })),
+    );
     if playlist.id.is_liked_songs() {
         return row;
     }
