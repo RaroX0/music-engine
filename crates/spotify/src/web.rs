@@ -1,10 +1,14 @@
 //! Spotify Web API client for search and the user's saved tracks.
 //!
-//! Uses the user's own Spotify developer app (`CLIENT_ID`) with the PKCE
-//! sign-in flow, so no client secret is needed. The refresh token is kept in
-//! the app's cache folder so the browser is only needed once.
+//! Uses the user's own Spotify developer app (`CLIENT_ID`, Personal tier)
+//! with the PKCE sign-in flow, so no client secret is needed. The refresh
+//! token is kept in the app's cache folder so the browser is only needed once.
+//! Only endpoints in the Personal-tier OpenAPI spec are used: `GET /search`
+//! and `GET /me/tracks`. See AGENTS.md, "Spotify Web API".
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,14 +23,13 @@ use crate::{SpotifyError, SpotifySession};
 const API: &str = "https://api.spotify.com/v1";
 /// Must be listed under "Redirect URIs" in the developer app's settings.
 pub const REDIRECT_URI: &str = "http://127.0.0.1:8898/login";
-const SCOPES: &[&str] = &[
-    "user-library-read",
-    "playlist-read-private",
-    "user-read-private",
-];
+/// `/search` needs no scope; `/me/tracks` needs `user-library-read`.
+const SCOPES: &[&str] = &["user-library-read"];
 const TOKEN_FILE: &str = "web-api-token.json";
-/// Search results asked for per query.
-const SEARCH_LIMIT: &str = "20";
+/// Search results asked for per query (the Personal-tier maximum is 10).
+const SEARCH_LIMIT: &str = "10";
+/// Most searches kept in the response cache.
+const SEARCH_CACHE: usize = 100;
 /// Saved tracks per page (the Web API maximum).
 const SAVED_PAGE: &str = "50";
 /// Stop after this many saved tracks so a huge library can't stall the UI.
@@ -34,7 +37,9 @@ const SAVED_MAX: usize = 2_000;
 /// Refresh the access token when it has less than this left.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 /// Longest wait honoured when the Web API rate-limits us.
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(5);
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);
+/// Retries after a rate limit (429 without `QUOTA_EXCEEDED`).
+const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct SavedToken {
@@ -64,6 +69,9 @@ pub struct WebApi {
     oauth: OAuthClient,
     token: Mutex<Token>,
     token_file: PathBuf,
+    /// Set once Spotify says the quota is used up: no more calls this run.
+    quota_exceeded: AtomicBool,
+    searches: Mutex<HashMap<String, Vec<Track>>>,
 }
 
 impl WebApi {
@@ -107,23 +115,37 @@ impl WebApi {
             oauth,
             token: Mutex::new(token.into()),
             token_file,
+            quota_exceeded: AtomicBool::new(false),
+            searches: Mutex::new(HashMap::new()),
         };
         web.save_refresh_token();
         Ok(Arc::new(web))
     }
 
-    /// Tracks matching `query`, most relevant first.
+    /// Tracks matching `query`, most relevant first. Repeated queries are
+    /// answered from a small cache to stay within the request quota.
     pub fn search_tracks(&self, query: &str) -> Result<Vec<Track>, SpotifyError> {
+        let key = query.trim().to_lowercase();
+        if let Some(hit) = self.searches.lock().ok().and_then(|c| c.get(&key).cloned()) {
+            return Ok(hit);
+        }
         let response: SearchResponse = self.runtime.block_on(self.get(
             &format!("{API}/search"),
             &[("q", query), ("type", "track"), ("limit", SEARCH_LIMIT)],
         ))?;
-        Ok(response
+        let tracks: Vec<Track> = response
             .tracks
             .items
             .into_iter()
             .filter_map(map_track)
-            .collect())
+            .collect();
+        if let Ok(mut cache) = self.searches.lock() {
+            if cache.len() >= SEARCH_CACHE {
+                cache.clear();
+            }
+            cache.insert(key, tracks.clone());
+        }
+        Ok(tracks)
     }
 
     /// The user's saved tracks, most recently saved first.
@@ -154,8 +176,11 @@ impl WebApi {
         url: &str,
         query: &[(&str, &str)],
     ) -> Result<T, SpotifyError> {
+        if self.quota_exceeded.load(Ordering::Relaxed) {
+            return Err(SpotifyError::Web(QUOTA_MESSAGE.into()));
+        }
         let mut refreshed = false;
-        let mut waited = false;
+        let mut rate_limit_retries = 0;
         loop {
             let access = self.access_token().await?;
             let response = self
@@ -167,33 +192,39 @@ impl WebApi {
                 .await
                 .map_err(web_error)?;
             let status = response.status();
+            if status.is_success() {
+                return response.json::<T>().await.map_err(web_error);
+            }
             if status == reqwest::StatusCode::UNAUTHORIZED && !refreshed {
                 refreshed = true;
                 self.refresh().await?;
                 continue;
             }
-            if status == reqwest::StatusCode::TOO_MANY_REQUESTS && !waited {
-                waited = true;
-                let wait = response
-                    .headers()
-                    .get(reqwest::header::RETRY_AFTER)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .map(Duration::from_secs)
-                    .unwrap_or(Duration::from_secs(1));
-                if wait <= MAX_RETRY_AFTER {
+            let retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(Duration::from_secs);
+            let body = response.text().await.unwrap_or_default();
+            let error = serde_json::from_str::<ErrorBody>(&body)
+                .map(|b| b.error)
+                .unwrap_or_default();
+
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                if error.reason.as_deref() == Some("QUOTA_EXCEEDED") {
+                    // Never retry a spent quota automatically.
+                    self.quota_exceeded.store(true, Ordering::Relaxed);
+                    return Err(SpotifyError::Web(QUOTA_MESSAGE.into()));
+                }
+                let wait = retry_after.unwrap_or(Duration::from_secs(1));
+                if rate_limit_retries < MAX_RATE_LIMIT_RETRIES && wait <= MAX_RETRY_AFTER {
+                    rate_limit_retries += 1;
                     tokio::time::sleep(wait).await;
                     continue;
                 }
             }
-            if !status.is_success() {
-                let body = response.text().await.unwrap_or_default();
-                return Err(SpotifyError::Web(format!(
-                    "{status}: {}",
-                    body.chars().take(200).collect::<String>()
-                )));
-            }
-            return response.json::<T>().await.map_err(web_error);
+            return Err(SpotifyError::Web(explain(status, &error)));
         }
     }
 
@@ -214,7 +245,13 @@ impl WebApi {
             .oauth
             .refresh_token_async(&refresh)
             .await
-            .map_err(|e| SpotifyError::SignIn(e.to_string()))?;
+            .map_err(|e| {
+                // The saved token is no good: the next start asks again.
+                let _ = std::fs::remove_file(&self.token_file);
+                SpotifyError::SignIn(format!(
+                    "{e}. Restart Spotify Rusty to sign in for search again."
+                ))
+            })?;
         let access = new.access_token.clone();
         {
             let mut token = self.lock()?;
@@ -251,6 +288,44 @@ impl WebApi {
 
 fn web_error(e: reqwest::Error) -> SpotifyError {
     SpotifyError::Web(e.to_string())
+}
+
+const QUOTA_MESSAGE: &str = "Spotify's request quota for your developer app is used up. \
+     Search and Liked Songs are paused until you restart the app later.";
+
+/// The `{"error": {...}}` body the Web API sends with error statuses.
+#[derive(Deserialize)]
+struct ErrorBody {
+    error: ApiErrorObject,
+}
+
+#[derive(Deserialize, Default)]
+struct ApiErrorObject {
+    #[serde(default)]
+    message: String,
+    reason: Option<String>,
+}
+
+/// A message the user can act on for each documented error status.
+fn explain(status: reqwest::StatusCode, error: &ApiErrorObject) -> String {
+    let detail = if error.message.is_empty() {
+        String::new()
+    } else {
+        format!(" (Spotify says: {})", error.message)
+    };
+    let text = match status.as_u16() {
+        400 => "Spotify rejected the request as malformed".to_string(),
+        401 => "Spotify sign-in for search expired. Restart the app to sign in again".to_string(),
+        403 => "Spotify refused access. Likely causes: your account isn't added under User \
+                Management in your developer app, the app owner doesn't have Premium, or a \
+                permission is missing (restart and accept the sign-in again)"
+            .to_string(),
+        404 => "Spotify couldn't find that".to_string(),
+        429 => "Spotify is rate-limiting requests. Wait a moment and try again".to_string(),
+        500..=599 => format!("Spotify's servers had a problem ({status}). Try again shortly"),
+        _ => format!("Spotify returned {status}"),
+    };
+    text + &detail
 }
 
 #[derive(Deserialize)]
@@ -341,6 +416,17 @@ mod tests {
         assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].artist_line(), "Artist");
         assert_eq!(tracks[0].duration, Duration::from_millis(201_000));
+        Ok(())
+    }
+
+    #[test]
+    fn reads_quota_reason_and_explains_403() -> Result<(), serde_json::Error> {
+        let body: ErrorBody = serde_json::from_str(
+            r#"{"error":{"status":429,"message":"Quota","reason":"QUOTA_EXCEEDED"}}"#,
+        )?;
+        assert_eq!(body.error.reason.as_deref(), Some("QUOTA_EXCEEDED"));
+        let text = explain(reqwest::StatusCode::FORBIDDEN, &ApiErrorObject::default());
+        assert!(text.contains("User Management"));
         Ok(())
     }
 }
