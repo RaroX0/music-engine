@@ -1,63 +1,185 @@
 //! Top-level window layout: sidebar | track list, with the player bar below.
 
+use std::path::PathBuf;
+use std::time::Duration;
+
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*};
 use rusty_api::{Api, ApiResult, PlaylistView};
 use rusty_models::{PlaybackState, Playlist, PlaylistId};
 
-use super::{now_playing, sidebar, track_list};
+use super::{now_playing, sidebar, status, track_list};
 use crate::theme::Theme;
+
+/// How often the player bar refreshes its position.
+const TICK: Duration = Duration::from_millis(500);
+
+/// Where the app gets its data and audio from.
+#[derive(Debug, Clone)]
+pub enum Backend {
+    /// Sample library and a silent player.
+    Demo,
+    /// Real Spotify; credentials are cached in `cache_dir`.
+    Spotify {
+        /// Folder for cached credentials.
+        cache_dir: PathBuf,
+    },
+}
+
+/// What the window is showing.
+pub(super) enum Phase {
+    /// Waiting for sign-in to finish.
+    Connecting,
+    /// Sign-in failed; the message explains why.
+    Failed(String),
+    /// Signed in (or demo) and showing the library.
+    Ready(Api),
+}
 
 /// Owns UI state and is the only view that talks to [`Api`].
 pub struct RootView {
-    pub(super) api: Api,
+    pub(super) phase: Phase,
     pub(super) playlists: Vec<Playlist>,
     pub(super) selected: Option<PlaylistView>,
+    pub(super) loading: bool,
     pub(super) playback: PlaybackState,
     pub(super) error: Option<String>,
 }
 
 impl RootView {
-    /// Loads the library and selects the first playlist.
-    pub fn new(api: Api, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
+    /// Starts connecting and shows the library once ready.
+    pub fn new(backend: Backend, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
-            api,
+            phase: Phase::Connecting,
             playlists: Vec::new(),
             selected: None,
+            loading: false,
             playback: PlaybackState::default(),
             error: None,
         };
-        match view.api.playlists() {
-            Ok(playlists) => {
-                let first = playlists.first().map(|p| p.id.clone());
-                view.playlists = playlists;
-                if let Some(id) = first {
-                    view.load_playlist(&id);
+
+        match backend {
+            Backend::Demo => view.on_connected(Ok(Api::wireframe()), cx),
+            Backend::Spotify { cache_dir } => {
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { Api::connect_spotify(&cache_dir) });
+                cx.spawn(async move |this, cx| {
+                    let result = task.await;
+                    let _ = this.update(cx, |view, cx| view.on_connected(result, cx));
+                })
+                .detach();
+            }
+        }
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(TICK).await;
+                let still_open = this.update(cx, |view, cx| {
+                    if view.playback.is_playing {
+                        view.refresh_playback();
+                        cx.notify();
+                    }
+                });
+                if still_open.is_err() {
+                    break;
                 }
             }
-            Err(err) => view.error = Some(err.to_string()),
-        }
-        view.refresh_playback();
+        })
+        .detach();
+
         view
     }
 
-    fn load_playlist(&mut self, id: &PlaylistId) {
-        match self.api.playlist(id) {
-            Ok(view) => self.selected = Some(view),
-            Err(err) => self.error = Some(err.to_string()),
+    pub(super) fn api(&self) -> Option<&Api> {
+        match &self.phase {
+            Phase::Ready(api) => Some(api),
+            _ => None,
         }
     }
 
+    fn on_connected(&mut self, result: ApiResult<Api>, cx: &mut Context<Self>) {
+        let api = match result {
+            Ok(api) => api,
+            Err(err) => {
+                self.phase = Phase::Failed(err.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        self.phase = Phase::Ready(api.clone());
+        self.loading = true;
+        cx.notify();
+
+        let task = cx
+            .background_executor()
+            .spawn(async move { api.playlists() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.loading = false;
+                match result {
+                    Ok(playlists) => {
+                        let first = playlists.first().map(|p| p.id.clone());
+                        view.playlists = playlists;
+                        if let Some(id) = first {
+                            view.select_playlist(id, cx);
+                        }
+                    }
+                    Err(err) => view.error = Some(err.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn refresh_playback(&mut self) {
-        match self.api.playback_state() {
+        let Some(api) = self.api() else { return };
+        match api.playback_state() {
             Ok(state) => self.playback = state,
             Err(err) => self.error = Some(err.to_string()),
         }
     }
 
-    /// Shows a playlist in the main panel.
+    /// Shows a playlist in the main panel, loading its tracks in the background.
     pub(super) fn select_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
-        self.load_playlist(&id);
+        let Some(api) = self.api().cloned() else {
+            return;
+        };
+        self.loading = true;
+        if let Some(playlist) = self.playlists.iter().find(|p| p.id == id) {
+            // Show the header right away; tracks fill in when loaded.
+            self.selected = Some(PlaylistView {
+                playlist: playlist.clone(),
+                tracks: Vec::new(),
+            });
+        }
         cx.notify();
+
+        let task = cx
+            .background_executor()
+            .spawn(async move { api.playlist(&id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.loading = false;
+                match result {
+                    Ok(loaded) => {
+                        // Ignore results for a playlist the user already left.
+                        let still_selected = view
+                            .selected
+                            .as_ref()
+                            .is_none_or(|s| s.playlist.id == loaded.playlist.id);
+                        if still_selected {
+                            view.selected = Some(loaded);
+                        }
+                    }
+                    Err(err) => view.error = Some(err.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Runs a playback command, then refreshes the player bar.
@@ -66,7 +188,8 @@ impl RootView {
         cx: &mut Context<Self>,
         f: impl FnOnce(&Api) -> ApiResult<()>,
     ) {
-        self.error = f(&self.api).err().map(|e| e.to_string());
+        let Some(api) = self.api() else { return };
+        self.error = f(api).err().map(|e| e.to_string());
         self.refresh_playback();
         cx.notify();
     }
@@ -75,21 +198,27 @@ impl RootView {
 impl Render for RootView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
-        div()
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
             .bg(theme.background)
             .text_color(theme.text)
-            .text_sm()
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(sidebar::render(self, &theme, cx))
-                    .child(track_list::render(self, &theme, cx)),
-            )
-            .child(now_playing::render(self, &theme, cx))
+            .text_sm();
+
+        match &self.phase {
+            Phase::Connecting => root.child(status::connecting(&theme)),
+            Phase::Failed(message) => root.child(status::failed(message, &theme)),
+            Phase::Ready(_) => root
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .child(sidebar::render(self, &theme, cx))
+                        .child(track_list::render(self, &theme, cx)),
+                )
+                .child(now_playing::render(self, &theme, cx)),
+        }
     }
 }

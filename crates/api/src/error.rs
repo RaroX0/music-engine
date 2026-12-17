@@ -7,6 +7,9 @@ pub enum ApiError {
     /// A service rejected or failed the request.
     #[error(transparent)]
     Service(#[from] ServiceError),
+    /// Signing in to Spotify or starting audio failed.
+    #[error(transparent)]
+    Spotify(#[from] rusty_spotify::SpotifyError),
 }
 
 /// Result type returned by every API call.

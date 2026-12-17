@@ -6,11 +6,13 @@
 
 mod error;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use rusty_models::{PlaybackContext, PlaybackState, Playlist, PlaylistId, Track};
 use rusty_repositories::memory::sample_catalog;
 use rusty_services::{LibraryService, PlaybackService, Player, SilentPlayer};
+use rusty_spotify::{LibrespotPlayer, SpotifyCatalog, SpotifySession};
 
 pub use error::{ApiError, ApiResult};
 
@@ -28,6 +30,7 @@ pub struct PlaylistView {
 pub struct Api {
     library: Arc<LibraryService>,
     playback: Arc<PlaybackService>,
+    account: Option<String>,
 }
 
 impl Api {
@@ -38,15 +41,37 @@ impl Api {
         Self::from_parts(catalog.clone(), catalog, Arc::new(SilentPlayer))
     }
 
+    /// Signs in to Spotify (cached credentials, else the browser sign-in page)
+    /// and builds an API backed by your real library and librespot audio.
+    /// Blocks until connected, so call it off the UI thread. Credentials are
+    /// cached in `cache_dir`.
+    pub fn connect_spotify(cache_dir: &Path) -> ApiResult<Self> {
+        let session = SpotifySession::connect(cache_dir)?;
+        let player = Arc::new(LibrespotPlayer::new(&session)?);
+        let account = session.username();
+        let catalog = Arc::new(SpotifyCatalog::new(session));
+        let mut api = Self::from_parts(catalog.clone(), catalog, player);
+        api.account = Some(account);
+        Ok(api)
+    }
+
+    /// The signed-in Spotify username, or `None` in the wireframe.
+    pub fn account(&self) -> Option<&str> {
+        self.account.as_deref()
+    }
+
     /// Builds an API from explicit storage and engine implementations.
     pub fn from_parts(
         tracks: Arc<dyn rusty_repositories::TrackRepository>,
         playlists: Arc<dyn rusty_repositories::PlaylistRepository>,
         player: Arc<dyn Player>,
     ) -> Self {
+        let playback = Arc::new(PlaybackService::new(player));
+        playback.attach();
         Self {
             library: Arc::new(LibraryService::new(tracks, playlists)),
-            playback: Arc::new(PlaybackService::new(player)),
+            playback,
+            account: None,
         }
     }
 

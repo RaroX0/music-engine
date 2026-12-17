@@ -10,6 +10,28 @@ use thiserror::Error;
 #[error("player error: {0}")]
 pub struct PlayerError(pub String);
 
+/// Something the audio engine reports back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerEvent {
+    /// Audio is playing from this position.
+    Playing {
+        /// Position when the event was raised.
+        position: Duration,
+    },
+    /// Audio paused at this position.
+    Paused {
+        /// Position when the event was raised.
+        position: Duration,
+    },
+    /// The current track finished on its own.
+    EndOfTrack,
+    /// The track couldn't be loaded (region lock, removed, etc.).
+    Unavailable,
+}
+
+/// Callback that receives [`PlayerEvent`]s. Called from an engine thread.
+pub type PlayerEventHandler = Box<dyn Fn(PlayerEvent) + Send + Sync>;
+
 /// Something that can play audio. Services own the queue; the player only
 /// plays what it's told.
 pub trait Player: Send + Sync {
@@ -23,6 +45,9 @@ pub trait Player: Send + Sync {
     fn seek(&self, position: Duration) -> Result<(), PlayerError>;
     /// Sets output volume from 0.0 to 1.0.
     fn set_volume(&self, volume: f32) -> Result<(), PlayerError>;
+    /// Registers the callback for engine events. Engines that never emit
+    /// events can keep the default, which drops the handler.
+    fn set_event_handler(&self, _handler: PlayerEventHandler) {}
 }
 
 /// A player that accepts every command and makes no sound. Used by the

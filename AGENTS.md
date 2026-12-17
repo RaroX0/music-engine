@@ -21,6 +21,8 @@ crates/
   models/        Core models. Plain data types, no I/O, no async.
   repositories/  Raw data access. One trait per aggregate + implementations.
   services/      Business logic. Uses repository traits, never concrete storage.
+  spotify/       Spotify adapters (librespot): sign-in, catalog repository, audio
+                 engine. Implements traits from repositories/services.
   api/           Internal API. The single entry point for every front end.
   app/           GPUI desktop app (binary). Presentation only.
 ```
@@ -31,7 +33,7 @@ Dependencies only point downward. Never add an upward or sideways edge.
 
 ```
 app ──▶ api ──▶ services ──▶ repositories ──▶ models
-         └───────(wiring only)──▶ repositories
+         └───────(wiring only)──▶ repositories, spotify
 ```
 
 - `models` depends on nothing in the workspace.
@@ -40,6 +42,9 @@ app ──▶ api ──▶ services ──▶ repositories ──▶ models
 - `api` depends on `services` and `models`, plus `repositories` only to wire
   concrete implementations into services (it is the composition root). It
   exposes queries and commands; business rules stay in `services`.
+- `spotify` depends on `models`, `repositories` and `services` (to implement
+  their traits). Only `api` may depend on it; no librespot type may appear in
+  `api`'s public interface.
 - `app` depends on `api` and `models`. It must not import `services` or
   `repositories` directly.
 - Future front ends (Discord bot, CLI) depend on `api` exactly like `app` does.
@@ -66,6 +71,10 @@ app ──▶ api ──▶ services ──▶ repositories ──▶ models
   Credentials live in the OS credential store or a user config dir, never in git.
 - Public items in `models`, `services` and `api` get a one-line doc comment.
 - Prefer small, focused crates and modules over large files (aim under ~400 lines).
+- `Cargo.lock` pins `vergen` to 9.0.x: newer releases break librespot-core's
+  build script. Don't `cargo update` it without checking.
+- Blocking calls (anything touching Spotify) run on the GPUI background
+  executor, never on the UI thread.
 - New dependencies need a reason in the PR description. Prefer well-maintained crates.
 
 ## UI rules

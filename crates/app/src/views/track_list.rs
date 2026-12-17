@@ -48,11 +48,11 @@ pub(super) fn render(
                 .font_weight(FontWeight::BOLD)
                 .child(selected.playlist.name.clone()),
         )
-        .child(div().text_color(theme.text_muted).child(format!(
-            "{} · {} tracks",
-            selected.playlist.owner,
-            selected.tracks.len()
-        )));
+        .child(div().text_color(theme.text_muted).child(if view.loading {
+            "Loading tracks…".to_string()
+        } else {
+            format!("{} tracks", selected.tracks.len())
+        }));
 
     let column_header = div()
         .flex()

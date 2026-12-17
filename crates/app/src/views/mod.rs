@@ -3,6 +3,7 @@
 mod now_playing;
 mod root;
 mod sidebar;
+mod status;
 mod track_list;
 
-pub use root::RootView;
+pub use root::{Backend, RootView};

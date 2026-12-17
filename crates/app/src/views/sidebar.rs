@@ -42,6 +42,19 @@ pub(super) fn render(
         .bg(theme.surface)
         .border_r_1()
         .border_color(theme.border)
+        .when_some(
+            view.api().and_then(|api| api.account()).map(str::to_owned),
+            |d, account| {
+                d.child(
+                    div()
+                        .px_3()
+                        .pb_2()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child(format!("Signed in as {account}")),
+                )
+            },
+        )
         .child(
             div()
                 .px_3()
@@ -62,6 +75,18 @@ pub(super) fn render(
                 .text_color(theme.text_muted)
                 .child("YOUR LIBRARY"),
         )
+        .when(view.playlists.is_empty(), |d| {
+            d.child(
+                div()
+                    .px_3()
+                    .text_color(theme.text_muted)
+                    .child(if view.loading {
+                        "Loading playlists…"
+                    } else {
+                        "No playlists"
+                    }),
+            )
+        })
         .child(
             div()
                 .id("playlist-scroll")

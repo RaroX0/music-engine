@@ -13,6 +13,7 @@ rusty-models = { path = "crates/models" }
 rusty-repositories = { path = "crates/repositories" }
 rusty-services = { path = "crates/services" }
 rusty-api = { path = "crates/api" }
+rusty-spotify = { path = "crates/spotify" }
 thiserror = "2"
 anyhow = "1"
 gpui = "=0.3.0"

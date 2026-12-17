@@ -12,7 +12,7 @@ mod player;
 pub use error::ServiceError;
 pub use library::LibraryService;
 pub use playback::PlaybackService;
-pub use player::{Player, PlayerError, SilentPlayer};
+pub use player::{Player, PlayerError, PlayerEvent, PlayerEventHandler, SilentPlayer};
 
 /// Result type returned by every service.
 pub type ServiceResult<T> = Result<T, ServiceError>;
