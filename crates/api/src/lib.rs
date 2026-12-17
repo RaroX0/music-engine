@@ -169,6 +169,11 @@ impl Api {
         Ok(self.playback.previous()?)
     }
 
+    /// Jumps to `fraction` (0.0 to 1.0) of the current track.
+    pub fn seek(&self, fraction: f32) -> ApiResult<()> {
+        Ok(self.playback.seek_fraction(fraction)?)
+    }
+
     /// Sets volume from 0.0 to 1.0.
     pub fn set_volume(&self, volume: f32) -> ApiResult<()> {
         Ok(self.playback.set_volume(volume)?)

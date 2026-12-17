@@ -1,8 +1,11 @@
 //! Bottom bar: current track, transport controls, progress and volume.
 
+use std::time::Duration;
+
 use gpui::{
-    Context, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, div, prelude::*, px,
-    relative,
+    Bounds, Context, DispatchPhase, Div, ElementId, FontWeight, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Stateful, canvas,
+    div, prelude::*, px, relative,
 };
 use rusty_api::{Api, ApiResult};
 use rusty_models::RepeatMode;
@@ -111,6 +114,11 @@ pub(super) fn render(
             |api| api.cycle_repeat(),
         ));
 
+    let duration = state.current.as_ref().map(|t| t.duration);
+    let position_label = match (view.scrub, duration) {
+        (Some(fraction), Some(duration)) => clock(duration.mul_f32(fraction)),
+        _ => state.position_label(),
+    };
     let progress = div()
         .w_full()
         .flex()
@@ -118,21 +126,8 @@ pub(super) fn render(
         .gap_2()
         .text_xs()
         .text_color(theme.text_muted)
-        .child(state.position_label())
-        .child(
-            div()
-                .flex_1()
-                .h(px(4.))
-                .rounded_full()
-                .bg(theme.selected)
-                .child(
-                    div()
-                        .h_full()
-                        .rounded_full()
-                        .bg(theme.accent)
-                        .w(relative(state.progress())),
-                ),
-        )
+        .child(position_label)
+        .child(scrubber(view, theme, cx))
         .child(total);
 
     let volume = state.volume;
@@ -198,4 +193,120 @@ pub(super) fn render(
             )
         })
         .child(bar)
+}
+
+/// Formats a position as m:ss.
+fn clock(position: Duration) -> String {
+    let secs = position.as_secs();
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+/// Where `point` falls along `bounds`, from 0.0 (left) to 1.0 (right).
+fn fraction_at(bounds: Bounds<Pixels>, point: Point<Pixels>) -> f32 {
+    let fraction = (point.x - bounds.origin.x) / bounds.size.width;
+    if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The progress bar. Click anywhere on it to jump there, or drag to scrub:
+/// the time label follows the drag and the seek happens on release.
+fn scrubber(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+    let has_track = view.playback.current.is_some();
+    let scrubbing = view.scrub.is_some();
+    let shown = view.scrub.unwrap_or_else(|| view.playback.progress());
+    let entity = cx.entity();
+
+    // Mouse handling is registered on the window during paint, so a drag
+    // keeps working when the pointer leaves the bar (or the window).
+    let input = canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            if !has_track {
+                return;
+            }
+            let on_down = entity.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.button == MouseButton::Left
+                    && bounds.contains(&event.position)
+                {
+                    on_down.update(cx, |view, cx| {
+                        view.scrub = Some(fraction_at(bounds, event.position));
+                        cx.notify();
+                    });
+                }
+            });
+            if !scrubbing {
+                return;
+            }
+            let on_move = entity.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble {
+                    on_move.update(cx, |view, cx| {
+                        if view.scrub.is_some() {
+                            view.scrub = Some(fraction_at(bounds, event.position));
+                            cx.notify();
+                        }
+                    });
+                }
+            });
+            let on_up = entity.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                    on_up.update(cx, |view, cx| {
+                        if let Some(fraction) = view.scrub.take() {
+                            view.command(cx, |api| api.seek(fraction));
+                        }
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full();
+
+    // A taller invisible hit area around the thin visible track.
+    div()
+        .id("progress")
+        .group("progress")
+        .relative()
+        .flex_1()
+        .h(px(16.))
+        .flex()
+        .items_center()
+        .when(has_track, |d| d.cursor_pointer())
+        .child(
+            div()
+                .w_full()
+                .h(px(4.))
+                .rounded_full()
+                .bg(theme.selected)
+                .child(
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .bg(theme.accent)
+                        .w(relative(shown)),
+                ),
+        )
+        .when(has_track, |d| {
+            d.child(
+                // The handle shows on hover and while dragging.
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(relative(shown))
+                    .ml(px(-6.))
+                    .size(px(12.))
+                    .rounded_full()
+                    .bg(theme.text)
+                    .when(!scrubbing, |h| {
+                        h.opacity(0.).group_hover("progress", |h| h.opacity(1.))
+                    }),
+            )
+        })
+        .child(input)
 }

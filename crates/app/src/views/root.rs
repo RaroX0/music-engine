@@ -73,6 +73,8 @@ pub struct RootView {
     /// Bumped on every edit so stale searches are dropped.
     pub(super) search_generation: u64,
     pub(super) search_focus: FocusHandle,
+    /// Where the progress bar is being dragged to (0.0 to 1.0), if it is.
+    pub(super) scrub: Option<f32>,
 }
 
 impl RootView {
@@ -89,6 +91,7 @@ impl RootView {
             query: String::new(),
             search_generation: 0,
             search_focus: cx.focus_handle(),
+            scrub: None,
         };
 
         match backend {
