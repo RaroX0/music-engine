@@ -177,7 +177,11 @@ pub(super) fn render(
         )
         .child(volume_controls);
 
-    let notice = state.notice.clone().or_else(|| view.error.clone());
+    let notice = view
+        .message
+        .clone()
+        .or_else(|| state.notice.clone())
+        .or_else(|| view.error.clone());
     div()
         .flex_shrink_0()
         .flex()

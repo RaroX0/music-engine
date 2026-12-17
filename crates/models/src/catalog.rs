@@ -64,6 +64,8 @@ pub struct Playlist {
     pub name: String,
     /// Owner's display name.
     pub owner: String,
+    /// Whether the signed-in user owns it (and so may rename or edit it).
+    pub owned: bool,
     /// Tracks in playlist order.
     pub track_ids: Vec<TrackId>,
 }

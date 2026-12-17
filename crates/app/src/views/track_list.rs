@@ -1,14 +1,19 @@
 //! Main panel: the selected playlist's header and tracks.
 
-use gpui::{Context, Div, FontWeight, IntoElement, Stateful, div, prelude::*, px};
+use gpui::{
+    Context, Div, FontWeight, IntoElement, KeyDownEvent, SharedString, Stateful, Window, div,
+    prelude::*, px,
+};
 use rusty_models::Track;
 
 use super::RootView;
+use super::library::{song_menu_button, song_menu_handlers};
 use crate::theme::Theme;
 
 pub(super) fn render(
     view: &RootView,
     theme: &Theme,
+    window: &Window,
     cx: &mut Context<RootView>,
 ) -> impl IntoElement {
     let panel = div()
@@ -43,26 +48,32 @@ pub(super) fn render(
                 .text_color(theme.text_muted)
                 .child("PLAYLIST"),
         )
-        .child(
-            div()
-                .text_3xl()
-                .font_weight(FontWeight::BOLD)
-                .child(selected.playlist.name.clone()),
-        )
+        .child(title(view, theme, window, cx))
         .child(div().text_color(theme.text_muted).child(if view.loading {
             "Loading tracks…".to_string()
         } else {
             format!("{} tracks", selected.tracks.len())
-        }));
+        }))
+        .child(actions(view, theme, cx));
 
-    let rows = selected.tracks.iter().enumerate().map(|(i, track)| {
-        let id = playlist_id.clone();
-        track_row(i, track, playing_id.as_ref() == Some(&track.id), theme).on_click(cx.listener(
-            move |this, _, _, cx| {
-                this.command(cx, |api| api.play_playlist(&id, i));
-            },
-        ))
-    });
+    // Songs can be removed only from playlists you own.
+    let remove_from = selected.playlist.owned.then(|| playlist_id.clone());
+    let rows: Vec<_> = selected
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(i, track)| {
+            let id = playlist_id.clone();
+            let row = track_row(i, track, playing_id.as_ref() == Some(&track.id), theme).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.command(cx, |api| api.play_playlist(&id, i));
+                }),
+            );
+            song_menu_handlers(row, track.id.clone(), remove_from.clone(), cx).child(
+                song_menu_button(i, track.id.clone(), remove_from.clone(), theme, cx),
+            )
+        })
+        .collect();
 
     panel.child(header).child(track_table(theme, rows))
 }
@@ -83,7 +94,8 @@ pub(super) fn track_table(
         .child(div().w(px(32.)).child("#"))
         .child(div().flex_1().child("TITLE"))
         .child(div().w(px(200.)).child("ALBUM"))
-        .child(div().w(px(56.)).child("TIME"));
+        .child(div().w(px(56.)).child("TIME"))
+        .child(div().w(px(28.)));
 
     div()
         .flex_1()
@@ -161,4 +173,132 @@ pub(super) fn track_row(i: usize, track: &Track, is_playing: bool, theme: &Theme
                 .text_color(theme.text_muted)
                 .child(track.duration_label()),
         )
+}
+
+/// The playlist name, or the rename field while renaming it.
+fn title(
+    view: &RootView,
+    theme: &Theme,
+    window: &Window,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
+    let Some(selected) = view.selected.as_ref() else {
+        return div().into_any_element();
+    };
+    let playlist = selected.playlist.clone();
+    let renaming = view.rename.as_ref().filter(|r| r.id == playlist.id);
+
+    let Some(rename) = renaming else {
+        // Double-click the name of a playlist you own to rename it.
+        return div()
+            .id("playlist-title")
+            .text_3xl()
+            .font_weight(FontWeight::BOLD)
+            .truncate()
+            .child(playlist.name.clone())
+            .when(playlist.owned, |d| {
+                d.on_click(
+                    cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
+                        if event.click_count() >= 2 {
+                            view.start_rename(&playlist, window, cx);
+                        }
+                    }),
+                )
+            })
+            .into_any_element();
+    };
+
+    let focused = view.rename_focus.is_focused(window);
+    let text: SharedString = rename.text.clone().into();
+    div()
+        .id("rename-field")
+        .track_focus(&view.rename_focus)
+        .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+            view.on_rename_key(event, cx);
+        }))
+        .on_click(cx.listener(|view, _, window, cx| {
+            view.rename_focus.focus(window, cx);
+            cx.notify();
+        }))
+        .flex()
+        .items_center()
+        .px_2()
+        .rounded_md()
+        .border_1()
+        .border_color(if focused { theme.accent } else { theme.border })
+        .text_3xl()
+        .font_weight(FontWeight::BOLD)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                // "Selected" text: the first key replaces it.
+                .when(rename.replace, |d| d.bg(theme.selected))
+                .child(text),
+        )
+        .when(focused, |d| {
+            d.child(div().text_color(theme.accent).child("|"))
+        })
+        .child(
+            div()
+                .ml_3()
+                .text_xs()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(theme.text_muted)
+                .child("Enter to save · Esc to cancel"),
+        )
+        .into_any_element()
+}
+
+/// Pin, rename and remove buttons under the playlist name.
+fn actions(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+    let row = div().flex().gap_2().pt_2();
+    let Some(selected) = view.selected.as_ref() else {
+        return row;
+    };
+    let playlist = selected.playlist.clone();
+    if playlist.id.is_liked_songs() {
+        return row;
+    }
+    let pinned = view.pinned.contains(&playlist.id);
+    let armed = view.confirm_remove.as_ref() == Some(&playlist.id);
+
+    let button = |id: &'static str, label: String, danger: bool| {
+        div()
+            .id(id)
+            .px_3()
+            .py_1()
+            .rounded_full()
+            .border_1()
+            .border_color(if danger { theme.accent } else { theme.border })
+            .text_xs()
+            .text_color(if danger { theme.accent } else { theme.text })
+            .cursor_pointer()
+            .hover(|d| d.bg(theme.hover))
+            .child(label)
+    };
+
+    let pin_id = playlist.id.clone();
+    let row = row.child(
+        button("pin", if pinned { "Unpin" } else { "Pin" }.into(), false)
+            .on_click(cx.listener(move |view, _, _, cx| view.toggle_pin(pin_id.clone(), cx))),
+    );
+    let row = if playlist.owned {
+        let to_rename = playlist.clone();
+        row.child(button("rename", "Rename".into(), false).on_click(
+            cx.listener(move |view, _, window, cx| view.start_rename(&to_rename, window, cx)),
+        ))
+    } else {
+        row
+    };
+    let remove_label = match (armed, playlist.owned) {
+        (true, true) => "Click again to delete",
+        (true, false) => "Click again to remove",
+        (false, true) => "Delete playlist",
+        (false, false) => "Remove from library",
+    };
+    row.child(
+        button("remove", remove_label.into(), armed)
+            .on_click(cx.listener(move |view, _, _, cx| view.remove_playlist(&playlist, cx))),
+    )
 }

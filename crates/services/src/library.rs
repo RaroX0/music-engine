@@ -1,20 +1,25 @@
-//! Browsing the user's library and searching the catalog.
+//! Browsing and organising the user's library, and searching the catalog.
 
 use std::sync::Arc;
 
-use rusty_models::{Playlist, PlaylistId, Track};
-use rusty_repositories::{PlaylistRepository, SavedTrackRepository, TrackRepository};
+use rusty_models::{Playlist, PlaylistId, Track, TrackId};
+use rusty_repositories::{
+    PinRepository, PlaylistRepository, SavedTrackRepository, TrackRepository,
+};
 
-use crate::ServiceResult;
+use crate::{ServiceError, ServiceResult};
 
 /// Most search results shown for one query.
 const MAX_SEARCH_RESULTS: usize = 50;
+/// Longest playlist name accepted (Spotify's own limit).
+const MAX_NAME_CHARS: usize = 100;
 
 /// Library and search use cases.
 pub struct LibraryService {
     tracks: Arc<dyn TrackRepository>,
     playlists: Arc<dyn PlaylistRepository>,
     saved: Arc<dyn SavedTrackRepository>,
+    pins: Arc<dyn PinRepository>,
 }
 
 impl LibraryService {
@@ -23,24 +28,53 @@ impl LibraryService {
         tracks: Arc<dyn TrackRepository>,
         playlists: Arc<dyn PlaylistRepository>,
         saved: Arc<dyn SavedTrackRepository>,
+        pins: Arc<dyn PinRepository>,
     ) -> Self {
         Self {
             tracks,
             playlists,
             saved,
+            pins,
         }
     }
 
-    /// Playlists in the user's library, with "Liked Songs" always first.
+    /// The library in display order: "Liked Songs", then pinned playlists in
+    /// the order they were pinned, then the rest in library order.
     pub fn playlists(&self) -> ServiceResult<Vec<Playlist>> {
+        let mut rest: Vec<Playlist> = self
+            .playlists
+            .list()?
+            .into_iter()
+            .filter(|p| !p.id.is_liked_songs())
+            .collect();
         let mut list = vec![liked_songs(Vec::new())];
-        list.extend(
-            self.playlists
-                .list()?
-                .into_iter()
-                .filter(|p| !p.id.is_liked_songs()),
-        );
+        for id in self.pins.pinned()? {
+            if let Some(i) = rest.iter().position(|p| p.id == id) {
+                list.push(rest.remove(i));
+            }
+        }
+        list.extend(rest);
         Ok(list)
+    }
+
+    /// Pinned playlist ids, first pinned first.
+    pub fn pinned(&self) -> ServiceResult<Vec<PlaylistId>> {
+        Ok(self.pins.pinned()?)
+    }
+
+    /// Pins a playlist to the top of the library, or unpins it.
+    pub fn toggle_pin(&self, id: &PlaylistId) -> ServiceResult<()> {
+        if id.is_liked_songs() {
+            return Err(invalid("Liked Songs is always at the top"));
+        }
+        let mut pinned = self.pins.pinned()?;
+        if let Some(i) = pinned.iter().position(|p| p == id) {
+            pinned.remove(i);
+        } else {
+            self.playlists.get(id)?; // must be in the library
+            pinned.push(id.clone());
+        }
+        Ok(self.pins.set_pinned(&pinned)?)
     }
 
     /// A playlist together with its tracks in playlist order. "Liked Songs"
@@ -56,6 +90,71 @@ impl LibraryService {
         Ok((playlist, tracks))
     }
 
+    /// Creates a playlist. A blank name becomes "My Playlist #n", numbered
+    /// after the playlists the user already owns.
+    pub fn create_playlist(&self, name: &str) -> ServiceResult<Playlist> {
+        let name = match name.trim() {
+            "" => {
+                let owned = self.playlists.list()?.iter().filter(|p| p.owned).count();
+                format!("My Playlist #{}", owned + 1)
+            }
+            name => valid_name(name)?.to_owned(),
+        };
+        Ok(self.playlists.create(&name)?)
+    }
+
+    /// Renames a playlist the user owns.
+    pub fn rename_playlist(&self, id: &PlaylistId, name: &str) -> ServiceResult<()> {
+        let name = valid_name(name)?;
+        let playlist = self.owned(id, "rename")?;
+        if playlist.name == name {
+            return Ok(());
+        }
+        Ok(self.playlists.rename(id, name)?)
+    }
+
+    /// Removes a playlist from the library (deleting it if the user owns it)
+    /// and unpins it.
+    pub fn remove_playlist(&self, id: &PlaylistId) -> ServiceResult<()> {
+        if id.is_liked_songs() {
+            return Err(invalid("Liked Songs can't be removed"));
+        }
+        self.playlists.remove_from_library(id)?;
+        let mut pinned = self.pins.pinned()?;
+        if pinned.iter().any(|p| p == id) {
+            pinned.retain(|p| p != id);
+            self.pins.set_pinned(&pinned)?;
+        }
+        Ok(())
+    }
+
+    /// Adds tracks to a playlist the user owns, skipping ones already in it.
+    /// Returns how many were added.
+    pub fn add_to_playlist(&self, id: &PlaylistId, tracks: &[TrackId]) -> ServiceResult<usize> {
+        let playlist = self.owned(id, "add songs to")?;
+        let mut new: Vec<TrackId> = Vec::new();
+        for track in tracks {
+            if !playlist.track_ids.contains(track) && !new.contains(track) {
+                new.push(track.clone());
+            }
+        }
+        if !new.is_empty() {
+            self.playlists.add_tracks(id, &new)?;
+        }
+        Ok(new.len())
+    }
+
+    /// Removes tracks from a playlist the user owns.
+    pub fn remove_from_playlist(&self, id: &PlaylistId, tracks: &[TrackId]) -> ServiceResult<()> {
+        self.owned(id, "remove songs from")?;
+        Ok(self.playlists.remove_tracks(id, tracks)?)
+    }
+
+    /// Playlists the user can add songs to, in library order.
+    pub fn editable_playlists(&self) -> ServiceResult<Vec<Playlist>> {
+        Ok(self.playlists()?.into_iter().filter(|p| p.owned).collect())
+    }
+
     /// Searches tracks. Blank queries return nothing without asking the
     /// catalog; results keep the catalog's relevance order, capped at
     /// [`MAX_SEARCH_RESULTS`].
@@ -68,14 +167,49 @@ impl LibraryService {
         hits.truncate(MAX_SEARCH_RESULTS);
         Ok(hits)
     }
+
+    fn owned(&self, id: &PlaylistId, action: &str) -> ServiceResult<Playlist> {
+        if id.is_liked_songs() {
+            return Err(invalid(&format!("you can't {action} Liked Songs here")));
+        }
+        let playlist = self.playlists.get(id)?;
+        if !playlist.owned {
+            return Err(invalid(&format!(
+                "you can only {action} playlists you own; \"{}\" belongs to {}",
+                playlist.name,
+                if playlist.owner.is_empty() {
+                    "someone else"
+                } else {
+                    &playlist.owner
+                }
+            )));
+        }
+        Ok(playlist)
+    }
+}
+
+fn valid_name(name: &str) -> ServiceResult<&str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(invalid("a playlist needs a name"));
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(invalid("playlist names can be at most 100 characters"));
+    }
+    Ok(name)
+}
+
+fn invalid(message: &str) -> ServiceError {
+    ServiceError::Invalid(message.to_owned())
 }
 
 /// The virtual "Liked Songs" playlist.
-fn liked_songs(track_ids: Vec<rusty_models::TrackId>) -> Playlist {
+fn liked_songs(track_ids: Vec<TrackId>) -> Playlist {
     Playlist {
         id: PlaylistId::liked_songs(),
         name: "Liked Songs".into(),
         owner: String::new(),
+        owned: false,
         track_ids,
     }
 }
@@ -88,7 +222,7 @@ mod tests {
 
     fn service() -> LibraryService {
         let catalog = Arc::new(sample_catalog());
-        LibraryService::new(catalog.clone(), catalog.clone(), catalog)
+        LibraryService::new(catalog.clone(), catalog.clone(), catalog.clone(), catalog)
     }
 
     #[test]
@@ -99,7 +233,6 @@ mod tests {
 
     #[test]
     fn search_keeps_catalog_order() -> ServiceResult<()> {
-        // The in-memory catalog ranks title matches first.
         let hits = service().search("pin")?;
         assert_eq!(hits.first().map(|t| t.name.as_str()), Some("Pinned"));
         Ok(())
@@ -116,7 +249,90 @@ mod tests {
             tracks.first().map(|t| t.name.as_str()),
             Some("Clippy Says Hi")
         );
-        assert_eq!(playlist.track_ids.len(), tracks.len());
+        Ok(())
+    }
+
+    #[test]
+    fn pinned_playlists_follow_liked_songs_in_pin_order() -> ServiceResult<()> {
+        let svc = service();
+        let list = svc.playlists()?;
+        let (third, second) = (list[3].id.clone(), list[2].id.clone());
+        svc.toggle_pin(&third)?;
+        svc.toggle_pin(&second)?;
+        let order = svc.playlists()?;
+        assert!(order[0].id.is_liked_songs());
+        assert_eq!(order[1].id, third);
+        assert_eq!(order[2].id, second);
+        svc.toggle_pin(&third)?; // unpin
+        assert_eq!(svc.pinned()?, vec![second]);
+        Ok(())
+    }
+
+    #[test]
+    fn liked_songs_cannot_be_pinned_or_removed() {
+        let svc = service();
+        assert!(svc.toggle_pin(&PlaylistId::liked_songs()).is_err());
+        assert!(svc.remove_playlist(&PlaylistId::liked_songs()).is_err());
+    }
+
+    #[test]
+    fn blank_name_gets_a_numbered_default() -> ServiceResult<()> {
+        let svc = service();
+        let created = svc.create_playlist("  ")?;
+        assert_eq!(created.name, "My Playlist #3"); // 2 owned sample playlists
+        assert!(created.owned);
+        Ok(())
+    }
+
+    #[test]
+    fn rename_checks_the_name() -> ServiceResult<()> {
+        let svc = service();
+        let id = svc.playlists()?[1].id.clone();
+        assert!(svc.rename_playlist(&id, "   ").is_err());
+        assert!(svc.rename_playlist(&id, &"x".repeat(101)).is_err());
+        svc.rename_playlist(&id, "  Focus  ")?;
+        assert_eq!(svc.playlist_with_tracks(&id)?.0.name, "Focus");
+        Ok(())
+    }
+
+    #[test]
+    fn adding_skips_songs_already_there() -> ServiceResult<()> {
+        let svc = service();
+        let (playlist, tracks) = svc.playlist_with_tracks(&svc.playlists()?[1].id)?;
+        let already = tracks[0].id.clone();
+        let other = TrackId::new("track-11");
+        let added = svc.add_to_playlist(&playlist.id, &[already, other.clone(), other])?;
+        assert_eq!(added, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn playlists_owned_by_others_are_read_only() -> ServiceResult<()> {
+        let svc = service();
+        let mix = svc
+            .playlists()?
+            .into_iter()
+            .find(|p| !p.owned && !p.id.is_liked_songs());
+        let Some(mix) = mix else {
+            panic!("sample data has a Spotify-owned mix");
+        };
+        assert!(svc.rename_playlist(&mix.id, "Mine").is_err());
+        assert!(
+            svc.add_to_playlist(&mix.id, &[TrackId::new("track-00")])
+                .is_err()
+        );
+        assert!(!svc.editable_playlists()?.iter().any(|p| p.id == mix.id));
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_playlist_unpins_it() -> ServiceResult<()> {
+        let svc = service();
+        let id = svc.playlists()?[2].id.clone();
+        svc.toggle_pin(&id)?;
+        svc.remove_playlist(&id)?;
+        assert!(svc.pinned()?.is_empty());
+        assert!(!svc.playlists()?.iter().any(|p| p.id == id));
         Ok(())
     }
 

@@ -4,7 +4,8 @@
 //! with the PKCE sign-in flow, so no client secret is needed. The refresh
 //! token is kept in the app's cache folder so the browser is only needed once.
 //! Only endpoints in the Personal-tier OpenAPI spec are used: `GET /search`,
-//! `GET /me/tracks` and `GET /me`. See AGENTS.md, "Spotify Web API".
+//! `GET /me/tracks`, `GET /me`, `POST /me/playlists`, `PUT /playlists/{id}`,
+//! `POST`/`DELETE /playlists/{id}/items` and `DELETE /me/library`. See AGENTS.md, "Spotify Web API".
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,8 +24,16 @@ use crate::{SpotifyError, SpotifySession};
 const API: &str = "https://api.spotify.com/v1";
 /// Must be listed under "Redirect URIs" in the developer app's settings.
 pub const REDIRECT_URI: &str = "http://127.0.0.1:8898/login";
-/// `/search` needs no scope; `/me/tracks` needs `user-library-read`.
-const SCOPES: &[&str] = &["user-library-read"];
+/// `/search` and `/me` need no scope; `/me/tracks` needs
+/// `user-library-read`; creating and editing playlists (and removing one
+/// from the library) need the two `playlist-modify` scopes.
+const SCOPES: &[&str] = &[
+    "user-library-read",
+    "playlist-modify-private",
+    "playlist-modify-public",
+];
+/// Most items per add/remove request (the Web API limit).
+const ITEMS_PER_REQUEST: usize = 100;
 const TOKEN_FILE: &str = "web-api-token.json";
 /// Search results asked for per query (the Personal-tier maximum is 10).
 const SEARCH_LIMIT: &str = "10";
@@ -44,6 +53,16 @@ const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 #[derive(Serialize, Deserialize)]
 struct SavedToken {
     refresh_token: String,
+    /// Scopes the token was granted for. A sign-in from before a new scope
+    /// was needed lacks it, so the user is asked again once.
+    #[serde(default)]
+    scopes: Vec<String>,
+}
+
+impl SavedToken {
+    fn covers(&self, wanted: &[&str]) -> bool {
+        wanted.iter().all(|w| self.scopes.iter().any(|s| s == w))
+    }
 }
 
 struct Token {
@@ -74,6 +93,8 @@ pub struct WebApi {
     searches: Mutex<HashMap<String, Vec<Track>>>,
     /// The user's Spotify display name, read once after sign-in.
     display_name: Option<String>,
+    /// The user's Spotify id, read once after sign-in.
+    user_id: Option<String>,
 }
 
 impl WebApi {
@@ -95,7 +116,8 @@ impl WebApi {
 
         let saved = std::fs::read(&token_file)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<SavedToken>(&bytes).ok());
+            .and_then(|bytes| serde_json::from_slice::<SavedToken>(&bytes).ok())
+            .filter(|saved| saved.covers(SCOPES));
         let refreshed = saved.and_then(|saved| {
             let mut token = spotify
                 .runtime
@@ -126,21 +148,27 @@ impl WebApi {
             quota_exceeded: AtomicBool::new(false),
             searches: Mutex::new(HashMap::new()),
             display_name: None,
+            user_id: None,
         };
         web.save_refresh_token();
         // Best effort: without it the app shows the account id instead.
-        let display_name = match web
+        let profile = match web
             .runtime
             .block_on(web.get::<Profile>(&format!("{API}/me"), &[]))
         {
-            Ok(profile) => profile.display_name.filter(|n| !n.trim().is_empty()),
+            Ok(profile) => Some(profile),
             Err(e) => {
                 log::warn!("couldn't read the Spotify profile: {e}");
                 None
             }
         };
+        let user_id = profile.as_ref().map(|p| p.id.clone());
+        let display_name = profile
+            .and_then(|p| p.display_name)
+            .filter(|n| !n.trim().is_empty());
         Ok(Arc::new(Self {
             display_name,
+            user_id,
             ..web
         }))
     }
@@ -148,6 +176,88 @@ impl WebApi {
     /// The user's Spotify display name, if they have one.
     pub fn display_name(&self) -> Option<&str> {
         self.display_name.as_deref()
+    }
+
+    /// Creates an empty private playlist; Spotify adds it to the library.
+    pub fn create_playlist(&self, name: &str) -> Result<CreatedPlaylist, SpotifyError> {
+        let body = serde_json::json!({ "name": name, "public": false });
+        let text = self.runtime.block_on(self.send(
+            reqwest::Method::POST,
+            &format!("{API}/me/playlists"),
+            &[],
+            Some(body),
+        ))?;
+        serde_json::from_str(&text).map_err(|e| SpotifyError::Web(e.to_string()))
+    }
+
+    /// Renames a playlist the user owns.
+    pub fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<(), SpotifyError> {
+        let body = serde_json::json!({ "name": name });
+        self.runtime.block_on(self.send(
+            reqwest::Method::PUT,
+            &format!("{API}/playlists/{playlist_id}"),
+            &[],
+            Some(body),
+        ))?;
+        Ok(())
+    }
+
+    /// Removes a playlist from the user's library (Spotify's "delete" for
+    /// playlists they own).
+    pub fn remove_playlist_from_library(&self, playlist_id: &str) -> Result<(), SpotifyError> {
+        let uri = format!("spotify:playlist:{playlist_id}");
+        self.runtime.block_on(self.send(
+            reqwest::Method::DELETE,
+            &format!("{API}/me/library"),
+            &[("uris", &uri)],
+            None,
+        ))?;
+        Ok(())
+    }
+
+    /// Appends tracks (base62 ids) to a playlist.
+    pub fn add_tracks(&self, playlist_id: &str, track_ids: &[&str]) -> Result<(), SpotifyError> {
+        self.runtime.block_on(async {
+            for chunk in track_ids.chunks(ITEMS_PER_REQUEST) {
+                let uris: Vec<String> = chunk
+                    .iter()
+                    .map(|id| format!("spotify:track:{id}"))
+                    .collect();
+                self.send(
+                    reqwest::Method::POST,
+                    &format!("{API}/playlists/{playlist_id}/items"),
+                    &[],
+                    Some(serde_json::json!({ "uris": uris })),
+                )
+                .await?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Removes every occurrence of these tracks (base62 ids) from a playlist.
+    pub fn remove_tracks(&self, playlist_id: &str, track_ids: &[&str]) -> Result<(), SpotifyError> {
+        self.runtime.block_on(async {
+            for chunk in track_ids.chunks(ITEMS_PER_REQUEST) {
+                let items: Vec<serde_json::Value> = chunk
+                    .iter()
+                    .map(|id| serde_json::json!({ "uri": format!("spotify:track:{id}") }))
+                    .collect();
+                self.send(
+                    reqwest::Method::DELETE,
+                    &format!("{API}/playlists/{playlist_id}/items"),
+                    &[],
+                    Some(serde_json::json!({ "items": items })),
+                )
+                .await?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The signed-in user's Spotify id, if the profile could be read.
+    pub fn user_id(&self) -> Option<&str> {
+        self.user_id.as_deref()
     }
 
     /// Tracks matching `query`, most relevant first. Repeated queries are
@@ -204,6 +314,19 @@ impl WebApi {
         url: &str,
         query: &[(&str, &str)],
     ) -> Result<T, SpotifyError> {
+        let text = self.send(reqwest::Method::GET, url, query, None).await?;
+        serde_json::from_str(&text).map_err(|e| SpotifyError::Web(e.to_string()))
+    }
+
+    /// Sends one request with the rate-limit, quota and sign-in handling from
+    /// AGENTS.md ("Spotify Web API"). Returns the response body on success.
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        query: &[(&str, &str)],
+        body: Option<serde_json::Value>,
+    ) -> Result<String, SpotifyError> {
         if self.quota_exceeded.load(Ordering::Relaxed) {
             return Err(SpotifyError::Web(QUOTA_MESSAGE.into()));
         }
@@ -211,17 +334,18 @@ impl WebApi {
         let mut rate_limit_retries = 0;
         loop {
             let access = self.access_token().await?;
-            let response = self
+            let mut request = self
                 .http
-                .get(url)
+                .request(method.clone(), url)
                 .query(query)
-                .bearer_auth(access)
-                .send()
-                .await
-                .map_err(web_error)?;
+                .bearer_auth(access);
+            if let Some(body) = &body {
+                request = request.json(body);
+            }
+            let response = request.send().await.map_err(web_error)?;
             let status = response.status();
             if status.is_success() {
-                return response.json::<T>().await.map_err(web_error);
+                return response.text().await.map_err(web_error);
             }
             if status == reqwest::StatusCode::UNAUTHORIZED && !refreshed {
                 refreshed = true;
@@ -234,8 +358,8 @@ impl WebApi {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<u64>().ok())
                 .map(Duration::from_secs);
-            let body = response.text().await.unwrap_or_default();
-            let error = serde_json::from_str::<ErrorBody>(&body)
+            let text = response.text().await.unwrap_or_default();
+            let error = serde_json::from_str::<ErrorBody>(&text)
                 .map(|b| b.error)
                 .unwrap_or_default();
 
@@ -301,6 +425,7 @@ impl WebApi {
         }
         let saved = SavedToken {
             refresh_token: token.refresh.clone(),
+            scopes: SCOPES.iter().map(|s| (*s).to_owned()).collect(),
         };
         let written = serde_json::to_vec(&saved)
             .map_err(|e| e.to_string())
@@ -322,7 +447,7 @@ fn web_error(e: reqwest::Error) -> SpotifyError {
 }
 
 const QUOTA_MESSAGE: &str = "Spotify's request quota for your developer app is used up. \
-     Search and Liked Songs are paused until you restart the app later.";
+     Spotify features are paused until you restart the app later.";
 
 /// The `{"error": {...}}` body the Web API sends with error statuses.
 #[derive(Deserialize)]
@@ -361,7 +486,17 @@ fn explain(status: reqwest::StatusCode, error: &ApiErrorObject) -> String {
 
 #[derive(Deserialize)]
 struct Profile {
+    id: String,
     display_name: Option<String>,
+}
+
+/// The part of a created playlist the app needs.
+#[derive(Deserialize)]
+pub struct CreatedPlaylist {
+    /// Base62 id.
+    pub id: String,
+    /// Name as stored.
+    pub name: String,
 }
 
 #[derive(Deserialize)]

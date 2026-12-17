@@ -29,4 +29,30 @@ pub trait PlaylistRepository: Send + Sync {
 
     /// Fetches one playlist by id.
     fn get(&self, id: &PlaylistId) -> RepositoryResult<Playlist>;
+
+    /// Creates an empty private playlist owned by the user and adds it to the
+    /// library.
+    fn create(&self, name: &str) -> RepositoryResult<Playlist>;
+
+    /// Renames a playlist.
+    fn rename(&self, id: &PlaylistId, name: &str) -> RepositoryResult<()>;
+
+    /// Removes a playlist from the user's library. For one they own, this is
+    /// how Spotify deletes it.
+    fn remove_from_library(&self, id: &PlaylistId) -> RepositoryResult<()>;
+
+    /// Appends tracks to a playlist.
+    fn add_tracks(&self, id: &PlaylistId, tracks: &[TrackId]) -> RepositoryResult<()>;
+
+    /// Removes every occurrence of these tracks from a playlist.
+    fn remove_tracks(&self, id: &PlaylistId, tracks: &[TrackId]) -> RepositoryResult<()>;
+}
+
+/// Remembers which playlists the user pinned, in pin order.
+pub trait PinRepository: Send + Sync {
+    /// Pinned playlist ids, first pinned first.
+    fn pinned(&self) -> RepositoryResult<Vec<PlaylistId>>;
+
+    /// Replaces the pinned list.
+    fn set_pinned(&self, pinned: &[PlaylistId]) -> RepositoryResult<()>;
 }

@@ -7,7 +7,9 @@ use gpui::{Context, FocusHandle, IntoElement, Render, Window, div, prelude::*};
 use rusty_api::{Api, ApiResult, PlaylistView, SoloistConfig};
 use rusty_models::{PlaybackState, Playlist, PlaylistId, Track};
 
-use super::{now_playing, search, sidebar, status, track_list};
+use super::library::{Rename, SongMenu};
+
+use super::{library, now_playing, search, sidebar, status, track_list};
 use crate::theme::Theme;
 
 /// How often the player bar refreshes its position.
@@ -77,6 +79,17 @@ pub struct RootView {
     pub(super) account: Option<String>,
     /// Where the progress bar is being dragged to (0.0 to 1.0), if it is.
     pub(super) scrub: Option<f32>,
+    /// Pinned playlist ids, first pinned first.
+    pub(super) pinned: Vec<PlaylistId>,
+    /// A playlist name being edited.
+    pub(super) rename: Option<Rename>,
+    pub(super) rename_focus: FocusHandle,
+    /// Playlist whose remove button was clicked once (awaiting a second).
+    pub(super) confirm_remove: Option<PlaylistId>,
+    /// The open song menu, if any.
+    pub(super) song_menu: Option<SongMenu>,
+    /// A short-lived message shown above the player bar.
+    pub(super) message: Option<String>,
 }
 
 impl RootView {
@@ -95,6 +108,12 @@ impl RootView {
             search_focus: cx.focus_handle(),
             scrub: None,
             account: None,
+            pinned: Vec::new(),
+            rename: None,
+            rename_focus: cx.focus_handle(),
+            confirm_remove: None,
+            song_menu: None,
+            message: None,
         };
 
         match backend {
@@ -162,15 +181,16 @@ impl RootView {
 
         let task = cx
             .background_executor()
-            .spawn(async move { api.playlists() });
+            .spawn(async move { Ok::<_, rusty_api::ApiError>((api.playlists()?, api.pinned()?)) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
                 view.loading = false;
                 match result {
-                    Ok(playlists) => {
+                    Ok((playlists, pinned)) => {
                         let first = playlists.first().map(|p| p.id.clone());
                         view.playlists = playlists;
+                        view.pinned = pinned;
                         if let Some(id) = first {
                             view.select_playlist(id, cx);
                         }
@@ -269,14 +289,15 @@ impl Render for RootView {
                         .child(sidebar::render(self, &theme, window, cx))
                         .child(match &self.panel {
                             MainPanel::Playlist => {
-                                track_list::render(self, &theme, cx).into_any_element()
+                                track_list::render(self, &theme, window, cx).into_any_element()
                             }
                             MainPanel::Search(results) => {
                                 search::results(self, results, &theme, cx).into_any_element()
                             }
                         }),
                 )
-                .child(now_playing::render(self, &theme, cx)),
+                .child(now_playing::render(self, &theme, cx))
+                .children(library::song_menu(self, &theme, cx)),
         }
     }
 }

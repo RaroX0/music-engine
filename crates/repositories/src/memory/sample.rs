@@ -66,7 +66,14 @@ pub fn sample_catalog() -> InMemoryCatalog {
         .map(|(name, indexes)| Playlist {
             id: PlaylistId::new(slug(name)),
             name: (*name).to_owned(),
-            owner: "you".to_owned(),
+            // Mixes are made by Spotify, so the sample user can't edit them.
+            owner: if name.starts_with("Daily Mix") {
+                "Spotify"
+            } else {
+                "you"
+            }
+            .to_owned(),
+            owned: !name.starts_with("Daily Mix"),
             track_ids: indexes.iter().map(|&i| tracks[i].id.clone()).collect(),
         })
         .collect();

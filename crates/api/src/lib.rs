@@ -9,7 +9,8 @@ mod error;
 use std::path::Path;
 use std::sync::Arc;
 
-use rusty_models::{PlaybackContext, PlaybackState, Playlist, PlaylistId, Track};
+use rusty_models::{PlaybackContext, PlaybackState, Playlist, PlaylistId, Track, TrackId};
+use rusty_repositories::file::FilePins;
 use rusty_repositories::memory::sample_catalog;
 use rusty_services::{LibraryService, PlaybackService, Player, SilentPlayer};
 use rusty_spotify::{SoloistPlayer, SpotifyCatalog, SpotifySession, WebApi, WebState};
@@ -42,6 +43,7 @@ impl Api {
     pub fn wireframe() -> Self {
         let catalog = Arc::new(sample_catalog());
         Self::from_parts(
+            catalog.clone(),
             catalog.clone(),
             catalog.clone(),
             catalog,
@@ -84,13 +86,20 @@ impl Api {
                 })
                 .map_err(|e| rusty_spotify::SpotifyError::Setup(e.to_string()))?;
         }
-        let mut api = Self::from_parts(catalog.clone(), catalog.clone(), catalog.clone(), player);
+        // Pins are local: Spotify's Web API has no pinning.
+        let pins = Arc::new(FilePins::new(cache_dir.join("pins.json")));
+        let mut api = Self::from_parts(
+            catalog.clone(),
+            catalog.clone(),
+            catalog.clone(),
+            pins,
+            player,
+        );
         api.account = Some(account);
         api.catalog = Some(catalog);
         Ok(api)
     }
 
-    /// The signed-in Spotify username, or `None` in the wireframe.
     /// Shows the Spotify display name once known (it needs the Web API
     /// sign-in), else the account id.
     pub fn account(&self) -> Option<String> {
@@ -103,12 +112,13 @@ impl Api {
         tracks: Arc<dyn rusty_repositories::TrackRepository>,
         playlists: Arc<dyn rusty_repositories::PlaylistRepository>,
         saved: Arc<dyn rusty_repositories::SavedTrackRepository>,
+        pins: Arc<dyn rusty_repositories::PinRepository>,
         player: Arc<dyn Player>,
     ) -> Self {
         let playback = Arc::new(PlaybackService::new(player));
         playback.attach();
         Self {
-            library: Arc::new(LibraryService::new(tracks, playlists, saved)),
+            library: Arc::new(LibraryService::new(tracks, playlists, saved, pins)),
             playback,
             account: None,
             catalog: None,
@@ -126,6 +136,16 @@ impl Api {
     pub fn playlist(&self, id: &PlaylistId) -> ApiResult<PlaylistView> {
         let (playlist, tracks) = self.library.playlist_with_tracks(id)?;
         Ok(PlaylistView { playlist, tracks })
+    }
+
+    /// Pinned playlist ids, first pinned first.
+    pub fn pinned(&self) -> ApiResult<Vec<PlaylistId>> {
+        Ok(self.library.pinned()?)
+    }
+
+    /// Playlists the user can add songs to.
+    pub fn editable_playlists(&self) -> ApiResult<Vec<Playlist>> {
+        Ok(self.library.editable_playlists()?)
     }
 
     /// Track search.
@@ -158,6 +178,36 @@ impl Api {
         self.playback
             .play_queue(tracks, index, PlaybackContext::Adhoc)?;
         Ok(())
+    }
+
+    /// Pins or unpins a playlist.
+    pub fn toggle_pin(&self, id: &PlaylistId) -> ApiResult<()> {
+        Ok(self.library.toggle_pin(id)?)
+    }
+
+    /// Creates a playlist (blank name: "My Playlist #n").
+    pub fn create_playlist(&self, name: &str) -> ApiResult<Playlist> {
+        Ok(self.library.create_playlist(name)?)
+    }
+
+    /// Renames a playlist you own.
+    pub fn rename_playlist(&self, id: &PlaylistId, name: &str) -> ApiResult<()> {
+        Ok(self.library.rename_playlist(id, name)?)
+    }
+
+    /// Removes a playlist from your library (deletes it if you own it).
+    pub fn remove_playlist(&self, id: &PlaylistId) -> ApiResult<()> {
+        Ok(self.library.remove_playlist(id)?)
+    }
+
+    /// Adds songs to a playlist you own; returns how many were new.
+    pub fn add_to_playlist(&self, id: &PlaylistId, tracks: &[TrackId]) -> ApiResult<usize> {
+        Ok(self.library.add_to_playlist(id, tracks)?)
+    }
+
+    /// Removes songs from a playlist you own.
+    pub fn remove_from_playlist(&self, id: &PlaylistId, tracks: &[TrackId]) -> ApiResult<()> {
+        Ok(self.library.remove_from_playlist(id, tracks)?)
     }
 
     /// Play/pause.

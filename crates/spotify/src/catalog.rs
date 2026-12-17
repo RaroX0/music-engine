@@ -120,19 +120,28 @@ impl SpotifyCatalog {
             .await
             .map_err(backend)?;
         let rootlist = SelectedListContent::parse_from_bytes(&bytes).map_err(backend)?;
-        let uris: Vec<SpotifyUri> = rootlist
+        let mut uris: Vec<SpotifyUri> = Vec::new();
+        for uri in rootlist
             .contents
             .items
             .iter()
             .filter_map(|item| SpotifyUri::from_uri(item.uri()).ok())
             .filter(|uri| matches!(uri, SpotifyUri::Playlist { .. }))
-            .collect();
+        {
+            // The rootlist can list one playlist twice (e.g. inside a folder
+            // and at the top level); show it once.
+            if !uris.iter().any(|u| base62(u) == base62(&uri)) {
+                uris.push(uri);
+            }
+        }
 
         let session = &self.spotify.session;
+        let me = self.spotify.username();
+        let me = me.as_str();
         let fetched: Vec<Option<Playlist>> = stream::iter(uris)
             .map(|uri| async move {
                 match meta::Playlist::get(session, &uri).await {
-                    Ok(playlist) => map_playlist(&uri, &playlist),
+                    Ok(playlist) => map_playlist(&uri, &playlist, me),
                     Err(e) => {
                         log::warn!("skipping playlist {uri:?}: {e}");
                         None
@@ -229,10 +238,76 @@ impl PlaylistRepository for SpotifyCatalog {
         self.list()?
             .into_iter()
             .find(|p| &p.id == id)
-            .ok_or_else(|| RepositoryError::NotFound {
-                kind: "playlist",
-                id: id.to_string(),
-            })
+            .ok_or_else(|| not_found(id))
+    }
+
+    fn create(&self, name: &str) -> RepositoryResult<Playlist> {
+        let created = self.web()?.create_playlist(name).map_err(backend)?;
+        let playlist = Playlist {
+            id: PlaylistId::new(created.id),
+            name: created.name,
+            owner: "you".to_owned(),
+            owned: true,
+            track_ids: Vec::new(),
+        };
+        // Spotify puts new playlists at the top of the library.
+        self.edit_cached_list(|list| list.insert(0, playlist.clone()))?;
+        Ok(playlist)
+    }
+
+    fn rename(&self, id: &PlaylistId, name: &str) -> RepositoryResult<()> {
+        self.web()?
+            .rename_playlist(id.as_str(), name)
+            .map_err(backend)?;
+        self.edit_cached(id, |p| p.name = name.to_owned())
+    }
+
+    fn remove_from_library(&self, id: &PlaylistId) -> RepositoryResult<()> {
+        self.web()?
+            .remove_playlist_from_library(id.as_str())
+            .map_err(backend)?;
+        self.edit_cached_list(|list| list.retain(|p| &p.id != id))
+    }
+
+    fn add_tracks(&self, id: &PlaylistId, tracks: &[TrackId]) -> RepositoryResult<()> {
+        let ids: Vec<&str> = tracks.iter().map(TrackId::as_str).collect();
+        self.web()?.add_tracks(id.as_str(), &ids).map_err(backend)?;
+        self.edit_cached(id, |p| p.track_ids.extend_from_slice(tracks))
+    }
+
+    fn remove_tracks(&self, id: &PlaylistId, tracks: &[TrackId]) -> RepositoryResult<()> {
+        let ids: Vec<&str> = tracks.iter().map(TrackId::as_str).collect();
+        self.web()?
+            .remove_tracks(id.as_str(), &ids)
+            .map_err(backend)?;
+        self.edit_cached(id, |p| p.track_ids.retain(|t| !tracks.contains(t)))
+    }
+}
+
+impl SpotifyCatalog {
+    /// Applies a change Spotify already accepted to the cached library, so
+    /// the UI shows it without refetching everything.
+    fn edit_cached_list(&self, f: impl FnOnce(&mut Vec<Playlist>)) -> RepositoryResult<()> {
+        let mut cached = self.playlists.lock().map_err(|_| poisoned())?;
+        if let Some(list) = cached.as_mut() {
+            f(list);
+        }
+        Ok(())
+    }
+
+    fn edit_cached(&self, id: &PlaylistId, f: impl FnOnce(&mut Playlist)) -> RepositoryResult<()> {
+        self.edit_cached_list(|list| {
+            if let Some(playlist) = list.iter_mut().find(|p| &p.id == id) {
+                f(playlist);
+            }
+        })
+    }
+}
+
+fn not_found(id: &PlaylistId) -> RepositoryError {
+    RepositoryError::NotFound {
+        kind: "playlist",
+        id: id.to_string(),
     }
 }
 
@@ -277,11 +352,25 @@ fn map_track(id: TrackId, track: meta::Track) -> Track {
     }
 }
 
-fn map_playlist(uri: &SpotifyUri, playlist: &meta::Playlist) -> Option<Playlist> {
+fn map_playlist(uri: &SpotifyUri, playlist: &meta::Playlist, me: &str) -> Option<Playlist> {
+    // librespot puts the owner's account id into the playlist's URI.
+    let owner_id = match &playlist.id {
+        SpotifyUri::Playlist {
+            user: Some(user), ..
+        } => user.as_str(),
+        _ => "",
+    };
+    let owned = !owner_id.is_empty() && owner_id == me;
     Some(Playlist {
         id: PlaylistId::new(base62(uri)?),
         name: playlist.name().to_owned(),
-        owner: String::new(),
+        // Only an account id is available here; say "you" for your own.
+        owner: if owned {
+            "you".to_owned()
+        } else {
+            owner_id.to_owned()
+        },
+        owned,
         track_ids: playlist
             .tracks()
             .filter(|uri| matches!(uri, SpotifyUri::Track { .. }))

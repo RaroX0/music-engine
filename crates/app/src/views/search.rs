@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use gpui::{Context, FontWeight, IntoElement, KeyDownEvent, Window, div, prelude::*};
 
+use super::library::{song_menu_button, song_menu_handlers};
+use super::text_input::{TextKey, apply_key};
 use super::track_list::{track_row, track_table};
 use super::{MainPanel, RootView, SearchResults};
 use crate::theme::Theme;
@@ -13,37 +15,18 @@ const DEBOUNCE: Duration = Duration::from_millis(350);
 
 impl RootView {
     fn on_search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let keystroke = &event.keystroke;
-        let mods = keystroke.modifiers;
-        match keystroke.key.as_str() {
-            "enter" => return self.run_search(cx),
-            "escape" => {
+        let mut replace = false;
+        match apply_key(&mut self.query, &mut replace, event, cx) {
+            TextKey::Submit => return self.run_search(cx),
+            TextKey::Cancel => {
                 self.query.clear();
                 self.search_generation += 1;
                 self.panel = MainPanel::Playlist;
                 cx.notify();
                 return;
             }
-            "backspace" if mods.control => {
-                // Delete the last word, like most text fields.
-                let trimmed = self.query.trim_end().len();
-                let cut = self.query[..trimmed].rfind(' ').map_or(0, |i| i + 1);
-                self.query.truncate(cut);
-            }
-            "backspace" => {
-                self.query.pop();
-            }
-            "v" if mods.control || mods.platform => {
-                let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
-                    return;
-                };
-                self.query.push_str(text.lines().next().unwrap_or_default());
-            }
-            _ if mods.control || mods.platform || mods.function => return,
-            _ => match &keystroke.key_char {
-                Some(text) => self.query.push_str(text),
-                None => return,
-            },
+            TextKey::Ignored => return,
+            TextKey::Edited => {}
         }
         self.search_generation += 1;
         let generation = self.search_generation;
@@ -171,15 +154,27 @@ pub(super) fn results(
         format!("{} songs", results.tracks.len())
     };
 
-    let rows = results.tracks.iter().enumerate().map(|(i, track)| {
-        let tracks = results.tracks.clone();
-        track_row(i, track, playing_id.as_ref() == Some(&track.id), theme).on_click(cx.listener(
-            move |this, _, _, cx| {
-                let tracks = tracks.clone();
-                this.command(cx, |api| api.play_tracks(tracks, i));
-            },
-        ))
-    });
+    let rows: Vec<_> = results
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(i, track)| {
+            let tracks = results.tracks.clone();
+            let row = track_row(i, track, playing_id.as_ref() == Some(&track.id), theme).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    let tracks = tracks.clone();
+                    this.command(cx, |api| api.play_tracks(tracks, i));
+                }),
+            );
+            song_menu_handlers(row, track.id.clone(), None, cx).child(song_menu_button(
+                i,
+                track.id.clone(),
+                None,
+                theme,
+                cx,
+            ))
+        })
+        .collect();
 
     div()
         .flex_1()
