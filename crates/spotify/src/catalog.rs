@@ -1,7 +1,7 @@
 //! Repository implementations backed by Spotify's metadata service.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
@@ -18,6 +18,8 @@ use crate::{SpotifySession, WebApi};
 
 /// How many metadata requests run at once.
 const CONCURRENCY: usize = 16;
+/// How long a search or Liked Songs waits for the Web API sign-in.
+const WEB_SIGN_IN_WAIT: Duration = Duration::from_secs(180);
 
 /// Reads the signed-in user's playlists and track metadata from Spotify.
 /// Fetched records are memoised so re-opening a playlist is instant.
@@ -25,7 +27,9 @@ pub struct SpotifyCatalog {
     spotify: SpotifySession,
     tracks: Mutex<HashMap<TrackId, Track>>,
     playlists: Mutex<Option<Vec<Playlist>>>,
-    web: RwLock<WebState>,
+    web: Mutex<WebState>,
+    /// Signalled whenever `web` changes, so callers can wait for sign-in.
+    web_changed: Condvar,
     saved: Mutex<Option<Vec<Track>>>,
 }
 
@@ -49,23 +53,37 @@ impl SpotifyCatalog {
             spotify,
             tracks: Mutex::new(HashMap::new()),
             playlists: Mutex::new(None),
-            web: RwLock::new(WebState::NotConfigured),
+            web: Mutex::new(WebState::NotConfigured),
+            web_changed: Condvar::new(),
             saved: Mutex::new(None),
         }
     }
 
     /// Records where the Web API connection stands.
     pub fn set_web(&self, state: WebState) {
-        if let Ok(mut web) = self.web.write() {
+        if let Ok(mut web) = self.web.lock() {
             *web = state;
         }
+        self.web_changed.notify_all();
     }
 
+    /// The Web API client. While its sign-in is still running this waits for
+    /// it (callers are on background threads), so the first search or the
+    /// Liked Songs list simply loads once the browser step is done.
     fn web(&self) -> RepositoryResult<Arc<WebApi>> {
-        match &*self.web.read().map_err(|_| poisoned())? {
+        let guard = self.web.lock().map_err(|_| poisoned())?;
+        let (guard, _) = self
+            .web_changed
+            .wait_timeout_while(guard, WEB_SIGN_IN_WAIT, |state| {
+                matches!(state, WebState::Connecting)
+            })
+            .map_err(|_| poisoned())?;
+        match &*guard {
             WebState::Ready(web) => Ok(web.clone()),
             WebState::Connecting => Err(RepositoryError::Backend(
-                "still signing in for search: finish in your browser".into(),
+                "still waiting for the Spotify sign-in for search: accept it in your browser, \
+                 then click Liked Songs or search again"
+                    .into(),
             )),
             WebState::Failed(e) => Err(RepositoryError::Backend(format!(
                 "search sign-in failed: {e}"

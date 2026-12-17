@@ -95,11 +95,17 @@ impl WebApi {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<SavedToken>(&bytes).ok());
         let refreshed = saved.and_then(|saved| {
-            spotify
+            let mut token = spotify
                 .runtime
                 .block_on(oauth.refresh_token_async(&saved.refresh_token))
                 .map_err(|e| log::warn!("saved Web API token rejected: {e}"))
-                .ok()
+                .ok()?;
+            // Spotify doesn't always send a new refresh token; the saved one
+            // stays valid then. Dropping it would force a sign-in next start.
+            if token.refresh_token.is_empty() {
+                token.refresh_token = saved.refresh_token;
+            }
+            Some(token)
         });
         let token = match refreshed {
             Some(token) => token,
@@ -268,6 +274,9 @@ impl WebApi {
 
     fn save_refresh_token(&self) {
         let Ok(token) = self.lock() else { return };
+        if token.refresh.is_empty() {
+            return;
+        }
         let saved = SavedToken {
             refresh_token: token.refresh.clone(),
         };
