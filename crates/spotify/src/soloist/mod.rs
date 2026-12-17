@@ -5,6 +5,7 @@
 //! enabled, send it JSON commands and translate its events into
 //! [`PlayerEvent`]s. Soloist plays the audio; our services still own the queue.
 
+mod lifetime;
 mod protocol;
 
 use std::net::TcpListener;
@@ -19,6 +20,7 @@ use rusty_services::{Player, PlayerError, PlayerEvent, PlayerEventHandler};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
+use self::lifetime::Lifetime;
 use self::protocol::{Command as WsCommand, Event, Status};
 use crate::{SpotifyError, SpotifySession};
 
@@ -53,6 +55,8 @@ struct Tracking {
 pub struct SoloistPlayer {
     commands: mpsc::UnboundedSender<WsCommand>,
     child: Mutex<Child>,
+    /// Ends Soloist with the app even if `Drop` never runs.
+    _lifetime: Option<Lifetime>,
     tracking: Arc<Mutex<Tracking>>,
     handler: SharedHandler,
 }
@@ -74,6 +78,7 @@ impl SoloistPlayer {
         }
         std::fs::create_dir_all(&config.data_dir)
             .map_err(|e| SpotifyError::Setup(e.to_string()))?;
+        lifetime::stop_leftover(&config.data_dir);
 
         let port = free_port()?;
         let mut command = Command::new(&config.executable);
@@ -98,6 +103,7 @@ impl SoloistPlayer {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| SpotifyError::Audio(format!("couldn't start Soloist: {e}")))?;
+        let lifetime = Lifetime::bind(&child);
 
         let socket = spotify.runtime.block_on(connect_with_retry(port))?;
         let (commands, rx) = mpsc::unbounded_channel();
@@ -114,6 +120,7 @@ impl SoloistPlayer {
         let player = Self {
             commands,
             child: Mutex::new(child),
+            _lifetime: lifetime,
             tracking,
             handler,
         };
