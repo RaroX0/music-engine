@@ -9,12 +9,13 @@ mod error;
 use std::path::Path;
 use std::sync::Arc;
 
-use rusty_models::{PlaybackContext, PlaybackState, Playlist, PlaylistId, Track};
+use rusty_models::{PlaybackContext, PlaybackState, Playlist, PlaylistId, Track, TrackId};
+use rusty_repositories::file::FilePins;
 use rusty_repositories::memory::sample_catalog;
 use rusty_services::{LibraryService, PlaybackService, Player, SilentPlayer};
-use rusty_spotify::{SoloistPlayer, SpotifyCatalog, SpotifySession};
+use rusty_spotify::{SoloistPlayer, SpotifyCatalog, SpotifySession, WebApi, WebState};
 
-pub use rusty_spotify::SoloistConfig;
+pub use rusty_spotify::{SoloistConfig, WEB_API_REDIRECT_URI};
 
 pub use error::{ApiError, ApiResult};
 
@@ -33,6 +34,7 @@ pub struct Api {
     library: Arc<LibraryService>,
     playback: Arc<PlaybackService>,
     account: Option<String>,
+    catalog: Option<Arc<SpotifyCatalog>>,
 }
 
 impl Api {
@@ -40,40 +42,86 @@ impl Api {
     /// wireframe until Spotify sign-in and librespot are wired in.
     pub fn wireframe() -> Self {
         let catalog = Arc::new(sample_catalog());
-        Self::from_parts(catalog.clone(), catalog, Arc::new(SilentPlayer))
+        Self::from_parts(
+            catalog.clone(),
+            catalog.clone(),
+            catalog.clone(),
+            catalog,
+            Arc::new(SilentPlayer),
+        )
     }
 
     /// Signs in to Spotify (cached credentials, else the browser sign-in page)
     /// and builds an API backed by your real library, with Spotify Soloist
     /// playing the audio. Blocks until connected, so call it off the UI
     /// thread. Credentials are cached in `cache_dir`.
-    pub fn connect_spotify(cache_dir: &Path, soloist: &SoloistConfig) -> ApiResult<Self> {
+    ///
+    /// Search and Liked Songs use the Spotify Web API through the user's own
+    /// developer app (`web_client_id`). That sign-in runs in the background,
+    /// so the library shows up without waiting for it.
+    pub fn connect_spotify(
+        cache_dir: &Path,
+        soloist: &SoloistConfig,
+        web_client_id: Option<String>,
+    ) -> ApiResult<Self> {
         let session = SpotifySession::connect(cache_dir)?;
         let player = Arc::new(SoloistPlayer::start(&session, soloist)?);
         let account = session.username();
-        let catalog = Arc::new(SpotifyCatalog::new(session));
-        let mut api = Self::from_parts(catalog.clone(), catalog, player);
+        let catalog = Arc::new(SpotifyCatalog::new(session.clone()));
+        if let Some(client_id) = web_client_id {
+            catalog.set_web(WebState::Connecting);
+            let catalog = catalog.clone();
+            let cache_dir = cache_dir.to_owned();
+            std::thread::Builder::new()
+                .name("web-api-sign-in".into())
+                .spawn(move || {
+                    let state = match WebApi::connect(&session, &client_id, &cache_dir) {
+                        Ok(web) => WebState::Ready(web),
+                        Err(e) => {
+                            log::warn!("Web API sign-in failed: {e}");
+                            WebState::Failed(e.to_string())
+                        }
+                    };
+                    catalog.set_web(state);
+                })
+                .map_err(|e| rusty_spotify::SpotifyError::Setup(e.to_string()))?;
+        }
+        // Pins are local: Spotify's Web API has no pinning.
+        let pins = Arc::new(FilePins::new(cache_dir.join("pins.json")));
+        let mut api = Self::from_parts(
+            catalog.clone(),
+            catalog.clone(),
+            catalog.clone(),
+            pins,
+            player,
+        );
         api.account = Some(account);
+        api.catalog = Some(catalog);
         Ok(api)
     }
 
-    /// The signed-in Spotify username, or `None` in the wireframe.
-    pub fn account(&self) -> Option<&str> {
-        self.account.as_deref()
+    /// Shows the Spotify display name once known (it needs the Web API
+    /// sign-in), else the account id.
+    pub fn account(&self) -> Option<String> {
+        let display_name = self.catalog.as_ref().and_then(|c| c.display_name());
+        display_name.or_else(|| self.account.clone())
     }
 
     /// Builds an API from explicit storage and engine implementations.
     pub fn from_parts(
         tracks: Arc<dyn rusty_repositories::TrackRepository>,
         playlists: Arc<dyn rusty_repositories::PlaylistRepository>,
+        saved: Arc<dyn rusty_repositories::SavedTrackRepository>,
+        pins: Arc<dyn rusty_repositories::PinRepository>,
         player: Arc<dyn Player>,
     ) -> Self {
         let playback = Arc::new(PlaybackService::new(player));
         playback.attach();
         Self {
-            library: Arc::new(LibraryService::new(tracks, playlists)),
+            library: Arc::new(LibraryService::new(tracks, playlists, saved, pins)),
             playback,
             account: None,
+            catalog: None,
         }
     }
 
@@ -88,6 +136,16 @@ impl Api {
     pub fn playlist(&self, id: &PlaylistId) -> ApiResult<PlaylistView> {
         let (playlist, tracks) = self.library.playlist_with_tracks(id)?;
         Ok(PlaylistView { playlist, tracks })
+    }
+
+    /// Pinned playlist ids, first pinned first.
+    pub fn pinned(&self) -> ApiResult<Vec<PlaylistId>> {
+        Ok(self.library.pinned()?)
+    }
+
+    /// Playlists the user can add songs to.
+    pub fn editable_playlists(&self) -> ApiResult<Vec<Playlist>> {
+        Ok(self.library.editable_playlists()?)
     }
 
     /// Track search.
@@ -122,6 +180,36 @@ impl Api {
         Ok(())
     }
 
+    /// Pins or unpins a playlist.
+    pub fn toggle_pin(&self, id: &PlaylistId) -> ApiResult<()> {
+        Ok(self.library.toggle_pin(id)?)
+    }
+
+    /// Creates a playlist (blank name: "My Playlist #n").
+    pub fn create_playlist(&self, name: &str) -> ApiResult<Playlist> {
+        Ok(self.library.create_playlist(name)?)
+    }
+
+    /// Renames a playlist you own.
+    pub fn rename_playlist(&self, id: &PlaylistId, name: &str) -> ApiResult<()> {
+        Ok(self.library.rename_playlist(id, name)?)
+    }
+
+    /// Removes a playlist from your library (deletes it if you own it).
+    pub fn remove_playlist(&self, id: &PlaylistId) -> ApiResult<()> {
+        Ok(self.library.remove_playlist(id)?)
+    }
+
+    /// Adds songs to a playlist you own; returns how many were new.
+    pub fn add_to_playlist(&self, id: &PlaylistId, tracks: &[TrackId]) -> ApiResult<usize> {
+        Ok(self.library.add_to_playlist(id, tracks)?)
+    }
+
+    /// Removes songs from a playlist you own.
+    pub fn remove_from_playlist(&self, id: &PlaylistId, tracks: &[TrackId]) -> ApiResult<()> {
+        Ok(self.library.remove_from_playlist(id, tracks)?)
+    }
+
     /// Play/pause.
     pub fn toggle_play(&self) -> ApiResult<()> {
         Ok(self.playback.toggle_play()?)
@@ -135,6 +223,11 @@ impl Api {
     /// Previous track or restart.
     pub fn previous(&self) -> ApiResult<()> {
         Ok(self.playback.previous()?)
+    }
+
+    /// Jumps to `fraction` (0.0 to 1.0) of the current track.
+    pub fn seek(&self, fraction: f32) -> ApiResult<()> {
+        Ok(self.playback.seek_fraction(fraction)?)
     }
 
     /// Sets volume from 0.0 to 1.0.

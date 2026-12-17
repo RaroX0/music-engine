@@ -12,6 +12,6 @@ pub enum RepositoryError {
         id: String,
     },
     /// The backend failed (I/O, network, database).
-    #[error("storage backend failed: {0}")]
+    #[error("{0}")]
     Backend(String),
 }

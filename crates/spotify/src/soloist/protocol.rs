@@ -85,6 +85,11 @@ pub(super) enum Event {
         position: Option<Position>,
         #[serde(default)]
         item: Option<Item>,
+        #[serde(default)]
+        volume: Option<f64>,
+    },
+    VolumeChanged {
+        volume: f64,
     },
     PlaybackChanged {
         status: Status,

@@ -19,6 +19,16 @@ Spotify's official headless player. No search, Liked Songs or album art yet.
 4. Start the app. The first time, open Spotify on your phone or PC, tap the devices icon and pick
    **Spotify Rusty** once to link it. After that it connects on its own.
 
+## One-time setup (search and Liked Songs)
+
+Search and Liked Songs use the Spotify Web API through your own developer app.
+
+1. In your app on [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard), add
+   `http://127.0.0.1:8898/login` under **Redirect URIs** and tick **Web API**.
+2. Put its client ID in `.env`: `CLIENT_ID=...` (no client secret needed).
+3. The first start opens a second Spotify sign-in tab to allow it. The token is kept in
+   `%APPDATA%\spotify-rusty\web-api-token.json`, so this happens once.
+
 ## Run it
 
 ```powershell

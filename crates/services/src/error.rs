@@ -13,7 +13,7 @@ pub enum ServiceError {
     #[error(transparent)]
     Player(#[from] PlayerError),
     /// The request breaks a business rule.
-    #[error("invalid request: {0}")]
+    #[error("{0}")]
     Invalid(String),
     /// Internal state could not be accessed.
     #[error("internal state unavailable")]

@@ -12,8 +12,14 @@ pub trait TrackRepository: Send + Sync {
         ids.iter().map(|id| self.get(id)).collect()
     }
 
-    /// Raw text match over track name, artist and album. No ranking.
+    /// Tracks matching free text (name, artist, album), most relevant first.
     fn find_by_text(&self, query: &str) -> RepositoryResult<Vec<Track>>;
+}
+
+/// Loads the user's saved ("liked") tracks.
+pub trait SavedTrackRepository: Send + Sync {
+    /// Saved tracks, most recently saved first.
+    fn saved_tracks(&self) -> RepositoryResult<Vec<Track>>;
 }
 
 /// Loads and stores playlists.
@@ -23,4 +29,30 @@ pub trait PlaylistRepository: Send + Sync {
 
     /// Fetches one playlist by id.
     fn get(&self, id: &PlaylistId) -> RepositoryResult<Playlist>;
+
+    /// Creates an empty private playlist owned by the user and adds it to the
+    /// library.
+    fn create(&self, name: &str) -> RepositoryResult<Playlist>;
+
+    /// Renames a playlist.
+    fn rename(&self, id: &PlaylistId, name: &str) -> RepositoryResult<()>;
+
+    /// Removes a playlist from the user's library. For one they own, this is
+    /// how Spotify deletes it.
+    fn remove_from_library(&self, id: &PlaylistId) -> RepositoryResult<()>;
+
+    /// Appends tracks to a playlist.
+    fn add_tracks(&self, id: &PlaylistId, tracks: &[TrackId]) -> RepositoryResult<()>;
+
+    /// Removes every occurrence of these tracks from a playlist.
+    fn remove_tracks(&self, id: &PlaylistId, tracks: &[TrackId]) -> RepositoryResult<()>;
+}
+
+/// Remembers which playlists the user pinned, in pin order.
+pub trait PinRepository: Send + Sync {
+    /// Pinned playlist ids, first pinned first.
+    fn pinned(&self) -> RepositoryResult<Vec<PlaylistId>>;
+
+    /// Replaces the pinned list.
+    fn set_pinned(&self, pinned: &[PlaylistId]) -> RepositoryResult<()>;
 }

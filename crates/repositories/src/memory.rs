@@ -7,7 +7,10 @@ use std::sync::RwLock;
 
 use rusty_models::{Playlist, PlaylistId, Track, TrackId};
 
-use crate::{PlaylistRepository, RepositoryError, RepositoryResult, TrackRepository};
+use crate::{
+    PinRepository, PlaylistRepository, RepositoryError, RepositoryResult, SavedTrackRepository,
+    TrackRepository,
+};
 
 pub use sample::sample_catalog;
 
@@ -16,6 +19,9 @@ pub use sample::sample_catalog;
 pub struct InMemoryCatalog {
     tracks: RwLock<HashMap<TrackId, Track>>,
     playlists: RwLock<Vec<Playlist>>,
+    saved: RwLock<Vec<TrackId>>,
+    pinned: RwLock<Vec<PlaylistId>>,
+    created: RwLock<usize>,
 }
 
 impl InMemoryCatalog {
@@ -24,7 +30,25 @@ impl InMemoryCatalog {
         Self {
             tracks: RwLock::new(tracks.into_iter().map(|t| (t.id.clone(), t)).collect()),
             playlists: RwLock::new(playlists),
+            saved: RwLock::default(),
+            pinned: RwLock::default(),
+            created: RwLock::default(),
         }
+    }
+
+    /// Marks these tracks as saved ("liked"), most recent first.
+    pub fn with_saved(self, saved: Vec<TrackId>) -> Self {
+        Self {
+            saved: RwLock::new(saved),
+            ..self
+        }
+    }
+}
+
+impl SavedTrackRepository for InMemoryCatalog {
+    fn saved_tracks(&self) -> RepositoryResult<Vec<Track>> {
+        let ids = self.saved.read().map_err(poisoned)?.clone();
+        self.get_many(&ids)
     }
 }
 
@@ -59,7 +83,8 @@ impl TrackRepository for InMemoryCatalog {
             })
             .cloned()
             .collect();
-        found.sort_by(|a, b| a.id.cmp(&b.id));
+        // Title matches first, then by id so results are stable.
+        found.sort_by_key(|t| (!t.name.to_lowercase().contains(&needle), t.id.clone()));
         Ok(found)
     }
 }
@@ -76,10 +101,76 @@ impl PlaylistRepository for InMemoryCatalog {
             .iter()
             .find(|p| &p.id == id)
             .cloned()
-            .ok_or_else(|| RepositoryError::NotFound {
-                kind: "playlist",
-                id: id.to_string(),
-            })
+            .ok_or_else(|| not_found(id))
+    }
+
+    fn create(&self, name: &str) -> RepositoryResult<Playlist> {
+        let mut created = self.created.write().map_err(poisoned)?;
+        *created += 1;
+        let playlist = Playlist {
+            id: PlaylistId::new(format!("new-{created}")),
+            name: name.to_owned(),
+            owner: "you".to_owned(),
+            owned: true,
+            track_ids: Vec::new(),
+        };
+        self.playlists
+            .write()
+            .map_err(poisoned)?
+            .insert(0, playlist.clone());
+        Ok(playlist)
+    }
+
+    fn rename(&self, id: &PlaylistId, name: &str) -> RepositoryResult<()> {
+        self.edit(id, |p| p.name = name.to_owned())
+    }
+
+    fn remove_from_library(&self, id: &PlaylistId) -> RepositoryResult<()> {
+        let mut playlists = self.playlists.write().map_err(poisoned)?;
+        let before = playlists.len();
+        playlists.retain(|p| &p.id != id);
+        if playlists.len() == before {
+            return Err(not_found(id));
+        }
+        Ok(())
+    }
+
+    fn add_tracks(&self, id: &PlaylistId, tracks: &[TrackId]) -> RepositoryResult<()> {
+        self.edit(id, |p| p.track_ids.extend_from_slice(tracks))
+    }
+
+    fn remove_tracks(&self, id: &PlaylistId, tracks: &[TrackId]) -> RepositoryResult<()> {
+        self.edit(id, |p| p.track_ids.retain(|t| !tracks.contains(t)))
+    }
+}
+
+impl InMemoryCatalog {
+    fn edit(&self, id: &PlaylistId, f: impl FnOnce(&mut Playlist)) -> RepositoryResult<()> {
+        let mut playlists = self.playlists.write().map_err(poisoned)?;
+        let playlist = playlists
+            .iter_mut()
+            .find(|p| &p.id == id)
+            .ok_or_else(|| not_found(id))?;
+        f(playlist);
+        Ok(())
+    }
+}
+
+impl PinRepository for InMemoryCatalog {
+    fn pinned(&self) -> RepositoryResult<Vec<PlaylistId>> {
+        Ok(self.pinned.read().map_err(poisoned)?.clone())
+    }
+
+    fn set_pinned(&self, pinned: &[PlaylistId]) -> RepositoryResult<()> {
+        *self.pinned.write().map_err(poisoned)? = pinned.to_vec();
+        Ok(())
+    }
+}
+
+fn not_found(id: &PlaylistId) -> RepositoryError {
+    RepositoryError::NotFound {
+        kind: "playlist",
+        id: id.to_string(),
     }
 }
 

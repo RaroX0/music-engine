@@ -100,6 +100,10 @@ impl PlaybackService {
                 self.lock()?.state.notice = notice;
                 Ok(())
             }
+            PlayerEvent::Volume(volume) => {
+                self.lock()?.state.volume = f32::from(volume.min(100)) / 100.0;
+                Ok(())
+            }
         }
     }
 
@@ -189,6 +193,24 @@ impl PlaybackService {
         self.start_at(&mut inner, i)
     }
 
+    /// Jumps to `fraction` (0.0 = start, 1.0 = end) of the current track.
+    /// Out-of-range values are clamped; with nothing loaded it does nothing.
+    pub fn seek_fraction(&self, fraction: f32) -> ServiceResult<()> {
+        let mut inner = self.lock()?;
+        let Some(duration) = inner.state.current.as_ref().map(|t| t.duration) else {
+            return Ok(());
+        };
+        let fraction = if fraction.is_nan() {
+            0.0
+        } else {
+            fraction.clamp(0.0, 1.0)
+        };
+        let position = duration.mul_f32(fraction);
+        self.player.seek(position)?;
+        inner.set_position(position);
+        Ok(())
+    }
+
     /// Sets volume, clamped to 0.0..=1.0.
     pub fn set_volume(&self, volume: f32) -> ServiceResult<()> {
         let volume = volume.clamp(0.0, 1.0);
@@ -257,6 +279,27 @@ mod tests {
         Ok(svc)
     }
 
+    #[test]
+    fn seek_fraction_moves_and_clamps() -> ServiceResult<()> {
+        let svc = service_with(2, 0)?;
+        svc.toggle_play()?; // pause so the position doesn't advance
+        svc.seek_fraction(0.25)?;
+        assert_eq!(svc.state()?.position, Duration::from_secs(25));
+        svc.seek_fraction(7.0)?;
+        assert_eq!(svc.state()?.position, Duration::from_secs(100));
+        svc.seek_fraction(-1.0)?;
+        assert_eq!(svc.state()?.position, Duration::ZERO);
+        Ok(())
+    }
+
+    #[test]
+    fn seek_without_track_does_nothing() -> ServiceResult<()> {
+        let svc = PlaybackService::new(Arc::new(SilentPlayer));
+        svc.seek_fraction(0.5)?;
+        assert_eq!(svc.state()?.position, Duration::ZERO);
+        Ok(())
+    }
+
     fn current_name(svc: &PlaybackService) -> ServiceResult<Option<String>> {
         Ok(svc.state()?.current.map(|t| t.name))
     }
@@ -322,6 +365,14 @@ mod tests {
         let state = svc.state()?;
         assert!(!state.is_playing);
         assert_eq!(state.position, Duration::from_secs(42));
+        Ok(())
+    }
+
+    #[test]
+    fn engine_volume_is_reflected() -> ServiceResult<()> {
+        let svc = service_with(1, 0)?;
+        svc.handle_event(PlayerEvent::Volume(40))?;
+        assert_eq!(svc.state()?.volume, 0.4);
         Ok(())
     }
 

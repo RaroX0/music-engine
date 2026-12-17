@@ -29,6 +29,9 @@ pub enum PlayerEvent {
     Unavailable,
     /// A message for the user from the engine, or `None` to clear it.
     Notice(Option<String>),
+    /// The engine's volume changed, in percent (0 to 100), e.g. from the
+    /// phone app.
+    Volume(u8),
 }
 
 /// Callback that receives [`PlayerEvent`]s. Called from an engine thread.
