@@ -67,6 +67,15 @@ impl SpotifyCatalog {
         self.web_changed.notify_all();
     }
 
+    /// The user's Spotify display name, once the Web API sign-in is done.
+    /// Never waits.
+    pub fn display_name(&self) -> Option<String> {
+        match &*self.web.lock().ok()? {
+            WebState::Ready(web) => web.display_name().map(str::to_owned),
+            _ => None,
+        }
+    }
+
     /// The Web API client. While its sign-in is still running this waits for
     /// it (callers are on background threads), so the first search or the
     /// Liked Songs list simply loads once the browser step is done.

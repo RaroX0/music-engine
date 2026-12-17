@@ -73,6 +73,8 @@ pub struct RootView {
     /// Bumped on every edit so stale searches are dropped.
     pub(super) search_generation: u64,
     pub(super) search_focus: FocusHandle,
+    /// Name shown under "Signed in as".
+    pub(super) account: Option<String>,
     /// Where the progress bar is being dragged to (0.0 to 1.0), if it is.
     pub(super) scrub: Option<f32>,
 }
@@ -92,6 +94,7 @@ impl RootView {
             search_generation: 0,
             search_focus: cx.focus_handle(),
             scrub: None,
+            account: None,
         };
 
         match backend {
@@ -119,8 +122,11 @@ impl RootView {
                     // Engine events (position, pairing notices) arrive on
                     // another thread; poll the cheap snapshot to pick them up.
                     let before = view.playback.clone();
+                    let account_before = view.account.clone();
                     view.refresh_playback();
-                    if view.playback != before {
+                    // The display name arrives after the Web API sign-in.
+                    view.account = view.api().and_then(|api| api.account());
+                    if view.playback != before || view.account != account_before {
                         cx.notify();
                     }
                 });

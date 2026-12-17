@@ -3,8 +3,8 @@
 //! Uses the user's own Spotify developer app (`CLIENT_ID`, Personal tier)
 //! with the PKCE sign-in flow, so no client secret is needed. The refresh
 //! token is kept in the app's cache folder so the browser is only needed once.
-//! Only endpoints in the Personal-tier OpenAPI spec are used: `GET /search`
-//! and `GET /me/tracks`. See AGENTS.md, "Spotify Web API".
+//! Only endpoints in the Personal-tier OpenAPI spec are used: `GET /search`,
+//! `GET /me/tracks` and `GET /me`. See AGENTS.md, "Spotify Web API".
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -72,6 +72,8 @@ pub struct WebApi {
     /// Set once Spotify says the quota is used up: no more calls this run.
     quota_exceeded: AtomicBool,
     searches: Mutex<HashMap<String, Vec<Track>>>,
+    /// The user's Spotify display name, read once after sign-in.
+    display_name: Option<String>,
 }
 
 impl WebApi {
@@ -123,9 +125,29 @@ impl WebApi {
             token_file,
             quota_exceeded: AtomicBool::new(false),
             searches: Mutex::new(HashMap::new()),
+            display_name: None,
         };
         web.save_refresh_token();
-        Ok(Arc::new(web))
+        // Best effort: without it the app shows the account id instead.
+        let display_name = match web
+            .runtime
+            .block_on(web.get::<Profile>(&format!("{API}/me"), &[]))
+        {
+            Ok(profile) => profile.display_name.filter(|n| !n.trim().is_empty()),
+            Err(e) => {
+                log::warn!("couldn't read the Spotify profile: {e}");
+                None
+            }
+        };
+        Ok(Arc::new(Self {
+            display_name,
+            ..web
+        }))
+    }
+
+    /// The user's Spotify display name, if they have one.
+    pub fn display_name(&self) -> Option<&str> {
+        self.display_name.as_deref()
     }
 
     /// Tracks matching `query`, most relevant first. Repeated queries are
@@ -335,6 +357,11 @@ fn explain(status: reqwest::StatusCode, error: &ApiErrorObject) -> String {
         _ => format!("Spotify returned {status}"),
     };
     text + &detail
+}
+
+#[derive(Deserialize)]
+struct Profile {
+    display_name: Option<String>,
 }
 
 #[derive(Deserialize)]

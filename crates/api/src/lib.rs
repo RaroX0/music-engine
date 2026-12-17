@@ -33,6 +33,7 @@ pub struct Api {
     library: Arc<LibraryService>,
     playback: Arc<PlaybackService>,
     account: Option<String>,
+    catalog: Option<Arc<SpotifyCatalog>>,
 }
 
 impl Api {
@@ -83,14 +84,18 @@ impl Api {
                 })
                 .map_err(|e| rusty_spotify::SpotifyError::Setup(e.to_string()))?;
         }
-        let mut api = Self::from_parts(catalog.clone(), catalog.clone(), catalog, player);
+        let mut api = Self::from_parts(catalog.clone(), catalog.clone(), catalog.clone(), player);
         api.account = Some(account);
+        api.catalog = Some(catalog);
         Ok(api)
     }
 
     /// The signed-in Spotify username, or `None` in the wireframe.
-    pub fn account(&self) -> Option<&str> {
-        self.account.as_deref()
+    /// Shows the Spotify display name once known (it needs the Web API
+    /// sign-in), else the account id.
+    pub fn account(&self) -> Option<String> {
+        let display_name = self.catalog.as_ref().and_then(|c| c.display_name());
+        display_name.or_else(|| self.account.clone())
     }
 
     /// Builds an API from explicit storage and engine implementations.
@@ -106,6 +111,7 @@ impl Api {
             library: Arc::new(LibraryService::new(tracks, playlists, saved)),
             playback,
             account: None,
+            catalog: None,
         }
     }
 

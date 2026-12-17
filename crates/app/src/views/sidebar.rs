@@ -49,20 +49,17 @@ pub(super) fn render(
         .bg(theme.surface)
         .border_r_1()
         .border_color(theme.border)
-        .when_some(
-            view.api().and_then(|api| api.account()).map(str::to_owned),
-            |d, account| {
-                // Attribution for the Spotify content below.
-                d.child(attribution::spotify_logo()).child(
-                    div()
-                        .px_3()
-                        .pb_2()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child(format!("Signed in as {account}")),
-                )
-            },
-        )
+        .when_some(view.account.clone(), |d, account| {
+            // Attribution for the Spotify content below.
+            d.child(attribution::spotify_logo()).child(
+                div()
+                    .px_3()
+                    .pb_2()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(format!("Signed in as {account}")),
+            )
+        })
         .child(search::search_box(view, theme, window, cx))
         .child(
             div()
