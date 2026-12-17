@@ -5,7 +5,11 @@ use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
 use super::RootView;
 use crate::theme::Theme;
 
-pub(super) fn render(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+pub(super) fn render(
+    view: &RootView,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
     let panel = div()
         .flex_1()
         .min_w_0()
@@ -17,9 +21,11 @@ pub(super) fn render(view: &RootView, theme: &Theme, cx: &mut Context<RootView>)
 
     let Some(selected) = view.selected.as_ref() else {
         return panel.child(
-            div()
-                .text_color(theme.text_muted)
-                .child(view.error.clone().unwrap_or_else(|| "Pick a playlist".into())),
+            div().text_color(theme.text_muted).child(
+                view.error
+                    .clone()
+                    .unwrap_or_else(|| "Pick a playlist".into()),
+            ),
         );
     };
 
@@ -30,7 +36,12 @@ pub(super) fn render(view: &RootView, theme: &Theme, cx: &mut Context<RootView>)
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_xs().text_color(theme.text_muted).child("PLAYLIST"))
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child("PLAYLIST"),
+        )
         .child(
             div()
                 .text_3xl()
@@ -74,8 +85,16 @@ pub(super) fn render(view: &RootView, theme: &Theme, cx: &mut Context<RootView>)
             .child(
                 div()
                     .w(px(32.))
-                    .text_color(if is_playing { theme.accent } else { theme.text_muted })
-                    .child(if is_playing { "▶".to_string() } else { (i + 1).to_string() }),
+                    .text_color(if is_playing {
+                        theme.accent
+                    } else {
+                        theme.text_muted
+                    })
+                    .child(if is_playing {
+                        "▶".to_string()
+                    } else {
+                        (i + 1).to_string()
+                    }),
             )
             .child(
                 div()

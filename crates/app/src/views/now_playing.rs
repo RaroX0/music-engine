@@ -1,7 +1,7 @@
 //! Bottom bar: current track, transport controls, progress and volume.
 
 use gpui::{
-    Context, ElementId, FontWeight, IntoElement, SharedString, Stateful, Div, div, prelude::*, px,
+    Context, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, div, prelude::*, px,
     relative,
 };
 use rusty_api::{Api, ApiResult};
@@ -30,11 +30,19 @@ fn control(
         .on_click(cx.listener(move |this, _, _, cx| this.command(cx, &action)))
 }
 
-pub(super) fn render(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+pub(super) fn render(
+    view: &RootView,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
     let state = &view.playback;
 
     let (title, artists, total) = match &state.current {
-        Some(track) => (track.name.clone(), track.artist_line(), track.duration_label()),
+        Some(track) => (
+            track.name.clone(),
+            track.artist_line(),
+            track.duration_label(),
+        ),
         None => ("Nothing playing".into(), String::new(), "0:00".into()),
     };
 
@@ -55,18 +63,36 @@ pub(super) fn render(view: &RootView, theme: &Theme, cx: &mut Context<RootView>)
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(div().truncate().text_xs().text_color(theme.text_muted).child(artists)),
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child(artists),
+                ),
         );
 
     let transport = div()
         .flex()
         .items_center()
         .gap_2()
-        .child(control("shuffle", "Shuffle", state.shuffle, theme, cx, |api| {
-            api.toggle_shuffle()
+        .child(control(
+            "shuffle",
+            "Shuffle",
+            state.shuffle,
+            theme,
+            cx,
+            |api| api.toggle_shuffle(),
+        ))
+        .child(control("prev", "⏮", false, theme, cx, |api| {
+            api.previous()
         }))
-        .child(control("prev", "⏮", false, theme, cx, |api| api.previous()))
         .child(control(
             "play",
             if state.is_playing { "⏸" } else { "▶" },

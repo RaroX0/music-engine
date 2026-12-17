@@ -9,7 +9,9 @@
 mod theme;
 mod views;
 
-use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+};
 use rusty_api::Api;
 
 use crate::theme::Theme;
@@ -30,8 +32,10 @@ fn main() {
             ..Default::default()
         };
 
-        cx.open_window(options, |window, cx| cx.new(|cx| RootView::new(api, window, cx)))
-            .detach_and_log_err(cx);
+        cx.open_window(options, |window, cx| {
+            cx.new(|cx| RootView::new(api, window, cx))
+        })
+        .detach_and_log_err(cx);
 
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

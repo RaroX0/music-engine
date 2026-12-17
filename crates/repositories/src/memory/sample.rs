@@ -31,7 +31,8 @@ const PLAYLISTS: &[(&str, &[usize])] = &[
 ];
 
 fn slug(text: &str) -> String {
-    text.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "-")
+    text.to_lowercase()
+        .replace(|c: char| !c.is_alphanumeric(), "-")
 }
 
 /// Builds an [`InMemoryCatalog`] filled with sample tracks and playlists.

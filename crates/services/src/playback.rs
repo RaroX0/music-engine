@@ -40,7 +40,9 @@ impl PlaybackService {
     }
 
     fn lock(&self) -> ServiceResult<MutexGuard<'_, Inner>> {
-        self.inner.lock().map_err(|_| ServiceError::StateUnavailable)
+        self.inner
+            .lock()
+            .map_err(|_| ServiceError::StateUnavailable)
     }
 
     /// Current playback snapshot.

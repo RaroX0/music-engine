@@ -5,7 +5,11 @@ use gpui::{Context, FontWeight, IntoElement, div, prelude::*};
 use super::RootView;
 use crate::theme::Theme;
 
-pub(super) fn render(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+pub(super) fn render(
+    view: &RootView,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
     let selected_id = view.selected.as_ref().map(|s| s.playlist.id.clone());
 
     let rows = view.playlists.iter().enumerate().map(|(i, playlist)| {
@@ -18,7 +22,9 @@ pub(super) fn render(view: &RootView, theme: &Theme, cx: &mut Context<RootView>)
             .rounded_md()
             .cursor_pointer()
             .truncate()
-            .when(is_selected, |row| row.bg(theme.selected).text_color(theme.text))
+            .when(is_selected, |row| {
+                row.bg(theme.selected).text_color(theme.text)
+            })
             .when(!is_selected, |row| row.text_color(theme.text_muted))
             .hover(|row| row.bg(theme.hover).text_color(theme.text))
             .child(playlist.name.clone())

@@ -31,14 +31,15 @@ Dependencies only point downward. Never add an upward or sideways edge.
 
 ```
 app ──▶ api ──▶ services ──▶ repositories ──▶ models
-                    └──────────────────────────▶ models
+         └───────(wiring only)──▶ repositories
 ```
 
 - `models` depends on nothing in the workspace.
 - `repositories` depends only on `models`.
 - `services` depends on `models` and `repositories` (traits only).
-- `api` depends on `services` and `models`. It wires concrete repositories
-  into services and exposes commands, queries and events.
+- `api` depends on `services` and `models`, plus `repositories` only to wire
+  concrete implementations into services (it is the composition root). It
+  exposes queries and commands; business rules stay in `services`.
 - `app` depends on `api` and `models`. It must not import `services` or
   `repositories` directly.
 - Future front ends (Discord bot, CLI) depend on `api` exactly like `app` does.
@@ -55,7 +56,7 @@ app ──▶ api ──▶ services ──▶ repositories ──▶ models
 
 ## Coding rules
 
-- Rust stable, edition 2024. Format with `cargo fmt`. `cargo clippy --workspace --all-targets -- -D warnings` must pass.
+- Rust stable (pinned in `rust-toolchain.toml`; GPUI 0.3 needs 1.100 or newer), edition 2024. Format with `cargo fmt`. `cargo clippy --workspace --all-targets -- -D warnings` must pass.
 - Library crates return typed errors (`thiserror`). Only `app` may use `anyhow`.
 - No `unwrap()` or `expect()` outside tests and `main`, unless the invariant is
   documented in a comment on that line.
@@ -69,7 +70,8 @@ app ──▶ api ──▶ services ──▶ repositories ──▶ models
 
 ## UI rules
 
-- Use `gpui` and `gpui-component` widgets before writing custom ones.
+- Build with plain `gpui` elements for now. Adopt `gpui-component` once its
+  release pairs cleanly with the `gpui` version we pin.
 - Views read state from `api` and send intents back. No view mutates shared state directly.
 - Colors, spacing and fonts come from the theme, never hardcoded in views.
 
