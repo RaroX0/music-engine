@@ -39,6 +39,9 @@ pub struct SoloistConfig {
     pub data_dir: PathBuf,
     /// Name shown in Spotify's device picker.
     pub device_name: String,
+    /// When set, Soloist runs verbose and writes its output here (for
+    /// diagnosing playback). Off by default.
+    pub log_file: Option<PathBuf>,
 }
 
 type SharedHandler = Arc<Mutex<Option<PlayerEventHandler>>>;
@@ -88,7 +91,7 @@ impl SoloistPlayer {
             // CREATE_NO_WINDOW: don't flash a console window.
             command.creation_flags(0x0800_0000);
         }
-        let child = command
+        command
             .arg("--device-name")
             .arg(&config.device_name)
             .arg("--data-dir")
@@ -98,9 +101,21 @@ impl SoloistPlayer {
             // Soloist only accepts the key as a flag.
             .arg("--api-key")
             .arg(&config.api_key)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdin(Stdio::null());
+        match &config.log_file {
+            Some(path) => {
+                let log = std::fs::File::create(path)
+                    .map_err(|e| SpotifyError::Setup(format!("Soloist log file: {e}")))?;
+                let log_err = log
+                    .try_clone()
+                    .map_err(|e| SpotifyError::Setup(e.to_string()))?;
+                command.arg("--verbose").stdout(log).stderr(log_err);
+            }
+            None => {
+                command.stdout(Stdio::null()).stderr(Stdio::null());
+            }
+        }
+        let child = command
             .spawn()
             .map_err(|e| SpotifyError::Audio(format!("couldn't start Soloist: {e}")))?;
         let lifetime = Lifetime::bind(&child);
@@ -277,14 +292,17 @@ fn translate(
             status,
             position,
             item,
+            volume,
         } => {
             let mut out = status_events(status, &mut tracking, position.map(|p| p.now()));
+            out.extend(volume.map(volume_event));
             if let Some(uri) = item.and_then(|i| i.uri) {
                 out.extend(track_change(&uri, &mut tracking));
             }
             out
         }
         Event::PlaybackChanged { status } => status_events(status, &mut tracking, None),
+        Event::VolumeChanged { volume } => vec![volume_event(volume)],
         Event::PositionSync { position } => {
             if position.speed > 0.0 {
                 vec![PlayerEvent::Playing {
@@ -356,4 +374,9 @@ pub(crate) fn extrapolate(position_ms: u64, timestamp_ms: u64, speed: f64) -> Du
         .unwrap_or(timestamp_ms);
     let elapsed = now_ms.saturating_sub(timestamp_ms) as f64 * speed.max(0.0);
     Duration::from_millis(position_ms + elapsed as u64)
+}
+
+/// Soloist reports volume as a percentage.
+fn volume_event(percent: f64) -> PlayerEvent {
+    PlayerEvent::Volume(percent.round().clamp(0.0, 100.0) as u8)
 }

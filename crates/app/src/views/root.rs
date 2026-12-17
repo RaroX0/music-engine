@@ -61,6 +61,15 @@ pub(super) enum MainPanel {
     Search(SearchResults),
 }
 
+/// The draggable sliders in the player bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Slider {
+    /// Position in the current track; seeks on release.
+    Progress,
+    /// Output volume; applies while dragging.
+    Volume,
+}
+
 /// Owns UI state and is the only view that talks to [`Api`].
 pub struct RootView {
     pub(super) phase: Phase,
@@ -77,8 +86,8 @@ pub struct RootView {
     pub(super) search_focus: FocusHandle,
     /// Name shown under "Signed in as".
     pub(super) account: Option<String>,
-    /// Where the progress bar is being dragged to (0.0 to 1.0), if it is.
-    pub(super) scrub: Option<f32>,
+    /// A slider being dragged and its value (0.0 to 1.0), if any.
+    pub(super) drag: Option<(Slider, f32)>,
     /// Pinned playlist ids, first pinned first.
     pub(super) pinned: Vec<PlaylistId>,
     /// A playlist name being edited.
@@ -106,7 +115,7 @@ impl RootView {
             query: String::new(),
             search_generation: 0,
             search_focus: cx.focus_handle(),
-            scrub: None,
+            drag: None,
             account: None,
             pinned: Vec::new(),
             rename: None,

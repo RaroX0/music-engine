@@ -52,6 +52,7 @@ fn backend_from_args() -> Backend {
         api_key: std::env::var("SOLOIST_API_KEY").unwrap_or_default(),
         data_dir: config_dir.join("soloist"),
         device_name: "Spotify Rusty".into(),
+        log_file: std::env::var_os("SOLOIST_LOG").map(PathBuf::from),
     };
     // Search and Liked Songs use the Web API through your own developer app.
     let web_client_id = std::env::var("CLIENT_ID")

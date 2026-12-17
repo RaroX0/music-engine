@@ -100,6 +100,10 @@ impl PlaybackService {
                 self.lock()?.state.notice = notice;
                 Ok(())
             }
+            PlayerEvent::Volume(volume) => {
+                self.lock()?.state.volume = f32::from(volume.min(100)) / 100.0;
+                Ok(())
+            }
         }
     }
 
@@ -361,6 +365,14 @@ mod tests {
         let state = svc.state()?;
         assert!(!state.is_playing);
         assert_eq!(state.position, Duration::from_secs(42));
+        Ok(())
+    }
+
+    #[test]
+    fn engine_volume_is_reflected() -> ServiceResult<()> {
+        let svc = service_with(1, 0)?;
+        svc.handle_event(PlayerEvent::Volume(40))?;
+        assert_eq!(svc.state()?.volume, 0.4);
         Ok(())
     }
 

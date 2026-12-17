@@ -10,7 +10,7 @@ use gpui::{
 use rusty_api::{Api, ApiResult};
 use rusty_models::RepeatMode;
 
-use super::RootView;
+use super::{RootView, Slider};
 use crate::theme::Theme;
 
 fn control(
@@ -115,8 +115,8 @@ pub(super) fn render(
         ));
 
     let duration = state.current.as_ref().map(|t| t.duration);
-    let position_label = match (view.scrub, duration) {
-        (Some(fraction), Some(duration)) => clock(duration.mul_f32(fraction)),
+    let position_label = match (view.drag, duration) {
+        (Some((Slider::Progress, fraction)), Some(duration)) => clock(duration.mul_f32(fraction)),
         _ => state.position_label(),
     };
     let progress = div()
@@ -127,31 +127,43 @@ pub(super) fn render(
         .text_xs()
         .text_color(theme.text_muted)
         .child(position_label)
-        .child(scrubber(view, theme, cx))
+        .child(slider(
+            Slider::Progress,
+            view.playback.progress(),
+            view.playback.current.is_some(),
+            view,
+            theme,
+            cx,
+        ))
         .child(total);
 
-    let volume = state.volume;
+    let volume = match view.drag {
+        Some((Slider::Volume, value)) => value,
+        _ => state.volume,
+    };
     let volume_controls = div()
         .w(px(260.))
         .flex_shrink_0()
         .flex()
         .justify_end()
         .items_center()
-        .gap_1()
-        .child(control("vol-down", "−", false, theme, cx, move |api| {
-            api.set_volume(volume - 0.1)
-        }))
+        .gap_2()
+        .child(div().w(px(120.)).flex().child(slider(
+            Slider::Volume,
+            state.volume,
+            true,
+            view,
+            theme,
+            cx,
+        )))
         .child(
             div()
                 .w(px(40.))
-                .text_center()
+                .text_right()
                 .text_xs()
                 .text_color(theme.text_muted)
                 .child(format!("{}%", (volume * 100.0).round() as i32)),
-        )
-        .child(control("vol-up", "+", false, theme, cx, move |api| {
-            api.set_volume(volume + 0.1)
-        }));
+        );
 
     let bar = div()
         .h(theme.player_height)
@@ -215,20 +227,57 @@ fn fraction_at(bounds: Bounds<Pixels>, point: Point<Pixels>) -> f32 {
     }
 }
 
-/// The progress bar. Click anywhere on it to jump there, or drag to scrub:
-/// the time label follows the drag and the seek happens on release.
-fn scrubber(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
-    let has_track = view.playback.current.is_some();
-    let scrubbing = view.scrub.is_some();
-    let shown = view.scrub.unwrap_or_else(|| view.playback.progress());
+impl RootView {
+    fn slider_moved(&mut self, kind: Slider, value: f32, cx: &mut Context<Self>) {
+        let previous = self.drag.map(|(_, v)| v);
+        self.drag = Some((kind, value));
+        // Volume follows the drag live; skip repeats of the same percent.
+        let changed = previous.is_none_or(|p| (p * 100.0).round() != (value * 100.0).round());
+        if kind == Slider::Volume && changed {
+            self.command(cx, |api| api.set_volume(value));
+        }
+        cx.notify();
+    }
+
+    fn slider_released(&mut self, cx: &mut Context<Self>) {
+        match self.drag.take() {
+            Some((Slider::Progress, value)) => self.command(cx, |api| api.seek(value)),
+            Some((Slider::Volume, value)) => self.command(cx, |api| api.set_volume(value)),
+            None => {}
+        }
+    }
+}
+
+/// A horizontal slider (progress or volume). Click anywhere to jump there,
+/// or drag the handle. Progress seeks on release so Soloist isn't flooded;
+/// volume changes live.
+fn slider(
+    kind: Slider,
+    value: f32,
+    enabled: bool,
+    view: &RootView,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
+    let dragging = matches!(view.drag, Some((k, _)) if k == kind);
+    let shown = match view.drag {
+        Some((k, v)) if k == kind => v,
+        _ => value,
+    }
+    .clamp(0.0, 1.0);
     let entity = cx.entity();
+    let group: SharedString = match kind {
+        Slider::Progress => "progress-slider",
+        Slider::Volume => "volume-slider",
+    }
+    .into();
 
     // Mouse handling is registered on the window during paint, so a drag
-    // keeps working when the pointer leaves the bar (or the window).
+    // keeps working when the pointer leaves the slider (or the window).
     let input = canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
-            if !has_track {
+            if !enabled {
                 return;
             }
             let on_down = entity.clone();
@@ -238,21 +287,19 @@ fn scrubber(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl 
                     && bounds.contains(&event.position)
                 {
                     on_down.update(cx, |view, cx| {
-                        view.scrub = Some(fraction_at(bounds, event.position));
-                        cx.notify();
+                        view.slider_moved(kind, fraction_at(bounds, event.position), cx);
                     });
                 }
             });
-            if !scrubbing {
+            if !dragging {
                 return;
             }
             let on_move = entity.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase == DispatchPhase::Bubble {
                     on_move.update(cx, |view, cx| {
-                        if view.scrub.is_some() {
-                            view.scrub = Some(fraction_at(bounds, event.position));
-                            cx.notify();
+                        if view.drag.is_some_and(|(k, _)| k == kind) {
+                            view.slider_moved(kind, fraction_at(bounds, event.position), cx);
                         }
                     });
                 }
@@ -261,8 +308,8 @@ fn scrubber(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl 
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
                     on_up.update(cx, |view, cx| {
-                        if let Some(fraction) = view.scrub.take() {
-                            view.command(cx, |api| api.seek(fraction));
+                        if view.drag.is_some_and(|(k, _)| k == kind) {
+                            view.slider_released(cx);
                         }
                     });
                 }
@@ -274,14 +321,14 @@ fn scrubber(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl 
 
     // A taller invisible hit area around the thin visible track.
     div()
-        .id("progress")
-        .group("progress")
+        .id(group.clone())
+        .group(group.clone())
         .relative()
         .flex_1()
         .h(px(16.))
         .flex()
         .items_center()
-        .when(has_track, |d| d.cursor_pointer())
+        .when(enabled, |d| d.cursor_pointer())
         .child(
             div()
                 .w_full()
@@ -296,7 +343,7 @@ fn scrubber(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl 
                         .w(relative(shown)),
                 ),
         )
-        .when(has_track, |d| {
+        .when(enabled, |d| {
             d.child(
                 // The handle shows on hover and while dragging.
                 div()
@@ -307,8 +354,8 @@ fn scrubber(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl 
                     .size(px(12.))
                     .rounded_full()
                     .bg(theme.text)
-                    .when(!scrubbing, |h| {
-                        h.opacity(0.).group_hover("progress", |h| h.opacity(1.))
+                    .when(!dragging, |h| {
+                        h.opacity(0.).group_hover(group.clone(), |h| h.opacity(1.))
                     }),
             )
         })

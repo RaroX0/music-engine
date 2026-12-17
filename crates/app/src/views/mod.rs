@@ -11,4 +11,4 @@ mod text_input;
 mod track_list;
 
 pub use root::{Backend, RootView};
-use root::{MainPanel, SearchResults};
+use root::{MainPanel, SearchResults, Slider};
