@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::{PlaylistId, Track};
+use crate::{AlbumId, ArtistId, PlaylistId, Track};
 
 /// How the queue repeats when it reaches the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -32,6 +32,10 @@ impl RepeatMode {
 pub enum PlaybackContext {
     /// Playing from a playlist.
     Playlist(PlaylistId),
+    /// Playing an album.
+    Album(AlbumId),
+    /// Playing an artist's popular songs.
+    Artist(ArtistId),
     /// Playing a hand-picked list (search results, single track).
     Adhoc,
 }

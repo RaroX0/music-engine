@@ -38,7 +38,7 @@ pub(super) struct SongMenu {
 
 impl RootView {
     /// Runs `work` against the API off the UI thread, then `done` on it.
-    fn in_background<T: Send + 'static>(
+    pub(super) fn in_background<T: Send + 'static>(
         &mut self,
         cx: &mut Context<Self>,
         work: impl FnOnce(&Api) -> ApiResult<T> + Send + 'static,
@@ -75,7 +75,7 @@ impl RootView {
         .detach();
     }
 
-    fn report<T>(&mut self, result: &ApiResult<T>, cx: &mut Context<Self>) -> bool {
+    pub(super) fn report<T>(&mut self, result: &ApiResult<T>, cx: &mut Context<Self>) -> bool {
         match result {
             Ok(_) => true,
             Err(e) => {

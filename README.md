@@ -53,3 +53,10 @@ so later runs connect without the browser. Delete that file to sign out.
 | `crates/app` | GPUI desktop app |
 
 Project rules for people and coding agents are in [AGENTS.md](AGENTS.md).
+
+## Keyboard shortcuts
+
+Press F1 (or Ctrl+/) in the app for the full list. The main ones: Space play/pause,
+Ctrl+←/→ previous/next, Shift+←/→ seek 10 s, Ctrl+↑/↓ volume, Alt+Shift+B like,
+Alt+Shift+Q queue, Ctrl+F search, Ctrl+M mini player, Alt+← or Backspace back.
+They work whenever you're not typing in the search box.

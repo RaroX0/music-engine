@@ -1,10 +1,12 @@
 //! Main panel: the selected playlist's header and tracks.
 
+use std::sync::Arc;
+
 use gpui::{
-    Context, Div, FontWeight, IntoElement, KeyDownEvent, SharedString, Stateful, Window, div,
-    prelude::*, px,
+    Context, Div, ElementId, FontWeight, IntoElement, KeyDownEvent, MouseButton, ObjectFit, Pixels,
+    SharedString, SharedUri, Stateful, Window, div, img, prelude::*, px,
 };
-use rusty_models::Track;
+use rusty_models::{Artist, Track};
 
 use super::RootView;
 use super::library::{song_menu_button, song_menu_handlers};
@@ -36,7 +38,6 @@ pub(super) fn render(
     };
 
     let playlist_id = selected.playlist.id.clone();
-    let playing_id = view.playback.current.as_ref().map(|t| t.id.clone());
 
     let header = div()
         .flex()
@@ -64,11 +65,11 @@ pub(super) fn render(
         .enumerate()
         .map(|(i, track)| {
             let id = playlist_id.clone();
-            let row = track_row(i, track, playing_id.as_ref() == Some(&track.id), theme).on_click(
-                cx.listener(move |this, _, _, cx| {
+            let row = track_row(view, i, track, theme, cx).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.command(cx, |api| api.play_playlist(&id, i));
-                }),
-            );
+                },
+            ));
             song_menu_handlers(row, track.id.clone(), remove_from.clone(), cx).child(
                 song_menu_button(i, track.id.clone(), remove_from.clone(), theme, cx),
             )
@@ -92,9 +93,10 @@ pub(super) fn track_table(
         .text_xs()
         .text_color(theme.text_muted)
         .child(div().w(px(32.)).child("#"))
-        .child(div().flex_1().child("TITLE"))
+        .child(div().flex_1().pl(px(52.)).child("TITLE"))
         .child(div().w(px(200.)).child("ALBUM"))
-        .child(div().w(px(56.)).child("TIME"))
+        .child(div().w(px(28.)))
+        .child(div().w(px(56.)).text_right().pr_2().child("TIME"))
         .child(div().w(px(28.)));
 
     div()
@@ -114,21 +116,34 @@ pub(super) fn track_table(
         )
 }
 
-/// One track: number (or ▶ when playing), title and artists, album, length.
-/// Callers attach the click handler.
-pub(super) fn track_row(i: usize, track: &Track, is_playing: bool, theme: &Theme) -> Stateful<Div> {
+/// One track: number (or ▶ when playing), cover, title and artists, album,
+/// a heart for liking, and its length. Artist and album names open their
+/// pages. Callers attach the click handler that plays it.
+pub(super) fn track_row(
+    view: &RootView,
+    i: usize,
+    track: &Track,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> Stateful<Div> {
+    let is_playing = view.playback.current.as_ref().map(|t| &t.id) == Some(&track.id);
+    let liked = view.liked.contains(&track.id);
+    let album_id = track.album.id.clone();
+    let like_id = track.id.clone();
     div()
         .id(("track", i))
+        .group("track-row")
         .flex()
         .items_center()
         .px_3()
-        .py_2()
+        .py_1p5()
         .rounded_md()
         .cursor_pointer()
         .hover(|row| row.bg(theme.hover))
         .child(
             div()
                 .w(px(32.))
+                .flex_shrink_0()
                 .text_color(if is_playing {
                     theme.accent
                 } else {
@@ -137,9 +152,10 @@ pub(super) fn track_row(i: usize, track: &Track, is_playing: bool, theme: &Theme
                 .child(if is_playing {
                     "▶".to_string()
                 } else {
-                    (i + 1).to_string()
+                    (i % 1000 + 1).to_string()
                 }),
         )
+        .child(cover(track.album.cover.clone(), px(40.), theme).mr_3())
         .child(
             div()
                 .flex_1()
@@ -152,27 +168,125 @@ pub(super) fn track_row(i: usize, track: &Track, is_playing: bool, theme: &Theme
                         .when(is_playing, |d| d.text_color(theme.accent))
                         .child(track.name.clone()),
                 )
-                .child(
-                    div()
-                        .truncate()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child(track.artist_line()),
-                ),
+                .child(artist_links(("row-artists", i), &track.artists, theme, cx)),
         )
         .child(
             div()
+                .id(("row-album", i))
                 .w(px(200.))
+                .flex_shrink_0()
+                .pr_2()
                 .truncate()
                 .text_color(theme.text_muted)
+                .when(!album_id.as_str().is_empty(), |d| {
+                    d.hover(|d| d.text_color(theme.text).underline())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, _, cx| {
+                                cx.stop_propagation();
+                                view.open_album(album_id.clone(), cx);
+                            }),
+                        )
+                })
                 .child(track.album.name.clone()),
         )
         .child(
             div()
+                .id(("row-like", i))
+                .w(px(28.))
+                .flex_shrink_0()
+                .text_center()
+                .rounded_md()
+                .text_color(if liked {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                })
+                .when(!liked, |d| {
+                    d.opacity(0.).group_hover("track-row", |d| d.opacity(1.))
+                })
+                .hover(|d| d.text_color(theme.text))
+                .child(if liked { "♥" } else { "♡" })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, _, cx| {
+                        cx.stop_propagation();
+                        view.toggle_like(like_id.clone(), cx);
+                    }),
+                ),
+        )
+        .child(
+            div()
                 .w(px(56.))
+                .flex_shrink_0()
+                .text_right()
+                .pr_2()
                 .text_color(theme.text_muted)
                 .child(track.duration_label()),
         )
+}
+
+/// Album art, or a grey square while there is none.
+pub(super) fn cover(url: Option<String>, size: Pixels, theme: &Theme) -> Div {
+    let frame = div()
+        .size(size)
+        .flex_shrink_0()
+        .rounded_md()
+        .overflow_hidden()
+        .bg(theme.selected);
+    match url {
+        Some(url) => frame.child(
+            img(SharedUri::from(url))
+                .size_full()
+                .object_fit(ObjectFit::Cover),
+        ),
+        None => frame,
+    }
+}
+
+/// Artist names, each opening that artist's page.
+pub(super) fn artist_links(
+    id: impl Into<ElementId>,
+    artists: &[Artist],
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let mut line = div()
+        .id(id.clone())
+        .flex()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_xs()
+        .text_color(theme.text_muted);
+    for (n, artist) in artists.iter().enumerate() {
+        if n > 0 {
+            line = line.child(div().flex_shrink_0().child(",\u{a0}"));
+        }
+        let artist_id = artist.id.clone();
+        let link = div()
+            .id(ElementId::NamedChild(
+                Arc::new(id.clone()),
+                format!("artist-{n}").into(),
+            ))
+            .truncate()
+            .child(artist.name.clone());
+        line = line.child(if artist_id.as_str().is_empty() {
+            link
+        } else {
+            link.cursor_pointer()
+                .hover(|d| d.text_color(theme.text).underline())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, _, cx| {
+                        cx.stop_propagation();
+                        view.open_artist(artist_id.clone(), cx);
+                    }),
+                )
+        });
+    }
+    line
 }
 
 /// The playlist name, or the rename field while renaming it.
@@ -214,6 +328,8 @@ fn title(
         .id("rename-field")
         .track_focus(&view.rename_focus)
         .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+            // Typing here must not trigger the player's shortcuts.
+            cx.stop_propagation();
             view.on_rename_key(event, cx);
         }))
         .on_click(cx.listener(|view, _, window, cx| {

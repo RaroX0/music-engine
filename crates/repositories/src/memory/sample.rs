@@ -54,6 +54,7 @@ pub fn sample_catalog() -> InMemoryCatalog {
                     id: slug(album).as_str().into(),
                     name: (*album).to_owned(),
                     artists: vec![artist.clone()],
+                    ..Album::default()
                 },
                 artists: vec![artist],
                 duration: Duration::from_secs(*secs),

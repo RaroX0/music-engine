@@ -1,15 +1,23 @@
 //! Top-level window layout: sidebar | track list, with the player bar below.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::{Context, FocusHandle, IntoElement, Render, Window, div, prelude::*};
+use gpui::{
+    Context, FocusHandle, IntoElement, KeyDownEvent, MouseButton, Render, Window, WindowHandle,
+    div, prelude::*,
+};
 use rusty_api::{Api, ApiResult, PlaylistView, SoloistConfig};
-use rusty_models::{PlaybackState, Playlist, PlaylistId, Track};
+use rusty_models::{
+    AlbumDetails, AlbumId, ArtistDetails, ArtistId, PlaybackState, Playlist, PlaylistId, Track,
+    TrackId,
+};
 
 use super::library::{Rename, SongMenu};
 
-use super::{library, now_playing, queue, search, sidebar, status, track_list};
+use super::mini::MiniPlayer;
+use super::{browse, library, now_playing, queue, search, shortcuts, sidebar, status, track_list};
 use crate::theme::Theme;
 
 /// How often the player bar refreshes its position.
@@ -42,6 +50,7 @@ pub(super) enum Phase {
 }
 
 /// Search results shown in the main panel.
+#[derive(Clone)]
 pub(super) struct SearchResults {
     /// The query these results are for.
     pub(super) query: String,
@@ -53,7 +62,19 @@ pub(super) struct SearchResults {
     pub(super) error: Option<String>,
 }
 
+/// An album or artist page: loading, loaded or failed.
+#[derive(Clone)]
+pub(super) struct Page<Id, Details> {
+    /// What the page is for.
+    pub(super) id: Id,
+    /// The loaded page, once it is.
+    pub(super) details: Option<Details>,
+    /// Why loading failed, if it did.
+    pub(super) error: Option<String>,
+}
+
 /// What the main panel shows.
+#[derive(Clone)]
 pub(super) enum MainPanel {
     /// A playlist (or nothing picked yet).
     Playlist,
@@ -61,6 +82,10 @@ pub(super) enum MainPanel {
     Search(SearchResults),
     /// What plays next.
     Queue,
+    /// An album and its songs.
+    Album(Page<AlbumId, AlbumDetails>),
+    /// An artist's popular songs and releases.
+    Artist(Page<ArtistId, ArtistDetails>),
 }
 
 /// The draggable sliders in the player bar.
@@ -101,11 +126,21 @@ pub struct RootView {
     pub(super) song_menu: Option<SongMenu>,
     /// A short-lived message shown above the player bar.
     pub(super) message: Option<String>,
+    /// Panels to return to with "Back", most recent last.
+    pub(super) history: Vec<MainPanel>,
+    /// Ids of the songs the user has liked.
+    pub(super) liked: HashSet<TrackId>,
+    /// Holds keyboard focus when no text field does, so shortcuts work.
+    pub(super) root_focus: FocusHandle,
+    /// Whether the keyboard shortcut list is showing.
+    pub(super) show_shortcuts: bool,
+    /// The mini player window, while open.
+    pub(super) mini: Option<WindowHandle<MiniPlayer>>,
 }
 
 impl RootView {
     /// Starts connecting and shows the library once ready.
-    pub fn new(backend: Backend, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
             phase: Phase::Connecting,
             playlists: Vec::new(),
@@ -125,7 +160,16 @@ impl RootView {
             confirm_remove: None,
             song_menu: None,
             message: None,
+            history: Vec::new(),
+            liked: HashSet::new(),
+            root_focus: cx.focus_handle(),
+            show_shortcuts: false,
+            mini: None,
         };
+        view.root_focus.focus(window, cx);
+        // The mini player closes with the main window.
+        cx.on_release(|view, cx| view.close_mini_player(cx))
+            .detach();
 
         match backend {
             Backend::Demo => view.on_connected(Ok(Api::wireframe()), cx),
@@ -205,6 +249,7 @@ impl RootView {
                         if let Some(id) = first {
                             view.select_playlist(id, cx);
                         }
+                        view.load_liked(cx);
                     }
                     Err(err) => view.error = Some(err.to_string()),
                 }
@@ -228,6 +273,7 @@ impl RootView {
             return;
         };
         self.loading = true;
+        self.history.clear();
         self.panel = MainPanel::Playlist;
         if let Some(playlist) = self.playlists.iter().find(|p| p.id == id) {
             // Show the header right away; tracks fill in when loaded.
@@ -281,6 +327,18 @@ impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let root = div()
+            .id("root")
+            .track_focus(&self.root_focus)
+            .key_context("Player")
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                view.on_shortcut(event, window, cx);
+            }))
+            // Clicking outside a text field takes focus back for shortcuts
+            // (text fields take it again on click).
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _, window, cx| view.root_focus.focus(window, cx)),
+            )
             .size_full()
             .flex()
             .flex_col()
@@ -306,10 +364,17 @@ impl Render for RootView {
                                 search::results(self, results, &theme, cx).into_any_element()
                             }
                             MainPanel::Queue => queue::render(self, &theme, cx).into_any_element(),
+                            MainPanel::Album(page) => {
+                                browse::album(self, page, &theme, cx).into_any_element()
+                            }
+                            MainPanel::Artist(page) => {
+                                browse::artist(self, page, &theme, cx).into_any_element()
+                            }
                         }),
                 )
                 .child(now_playing::render(self, &theme, cx))
-                .children(library::song_menu(self, &theme, cx)),
+                .children(library::song_menu(self, &theme, cx))
+                .children(shortcuts::overlay(self, &theme, cx)),
         }
     }
 }

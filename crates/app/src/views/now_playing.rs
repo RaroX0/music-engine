@@ -10,6 +10,7 @@ use gpui::{
 use rusty_api::{Api, ApiResult};
 use rusty_models::RepeatMode;
 
+use super::track_list::{artist_links, cover};
 use super::{MainPanel, RootView, Slider};
 use crate::theme::Theme;
 
@@ -33,6 +34,65 @@ fn control(
         .on_click(cx.listener(move |this, _, _, cx| this.command(cx, &action)))
 }
 
+/// Cover, song name (opens the album), artists (open their pages) and a
+/// heart to like the song.
+fn now_playing(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> gpui::AnyElement {
+    let row = div()
+        .w(px(300.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_3();
+    let Some(track) = view.playback.current.clone() else {
+        return row
+            .child(cover(None, px(56.), theme))
+            .child(div().text_color(theme.text_muted).child("Nothing playing"))
+            .into_any_element();
+    };
+    let liked = view.liked.contains(&track.id);
+    let album_id = track.album.id.clone();
+    let like_id = track.id.clone();
+    row.child(cover(track.album.cover.clone(), px(56.), theme))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id("now-title")
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .when(!album_id.as_str().is_empty(), |d| {
+                            d.cursor_pointer()
+                                .hover(|d| d.underline())
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.open_album(album_id.clone(), cx);
+                                }))
+                        })
+                        .child(track.name.clone()),
+                )
+                .child(artist_links("now-artists", &track.artists, theme, cx)),
+        )
+        .child(
+            div()
+                .id("now-like")
+                .px_2()
+                .rounded_md()
+                .cursor_pointer()
+                .text_color(if liked {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(|d| d.text_color(theme.text))
+                .child(if liked { "♥" } else { "♡" })
+                .on_click(cx.listener(move |view, _, _, cx| view.toggle_like(like_id.clone(), cx))),
+        )
+        .into_any_element()
+}
+
 pub(super) fn render(
     view: &RootView,
     theme: &Theme,
@@ -40,46 +100,17 @@ pub(super) fn render(
 ) -> impl IntoElement {
     let state = &view.playback;
 
-    let (title, artists, total) = match &state.current {
-        Some(track) => (
-            track.name.clone(),
-            track.artist_line(),
-            track.duration_label(),
-        ),
-        None => ("Nothing playing".into(), String::new(), "0:00".into()),
-    };
+    let total = state
+        .current
+        .as_ref()
+        .map_or_else(|| "0:00".into(), |t| t.duration_label());
 
     let repeat_label = match state.repeat {
         RepeatMode::Off | RepeatMode::All => "Repeat",
         RepeatMode::One => "Repeat 1",
     };
 
-    let now = div()
-        .w(px(260.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(div().size(px(56.)).rounded_md().bg(theme.selected))
-        .child(
-            div()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child(artists),
-                ),
-        );
+    let now = now_playing(view, theme, cx);
 
     let transport = div()
         .flex()
@@ -143,12 +174,44 @@ pub(super) fn render(
     };
     let queue_open = matches!(view.panel, MainPanel::Queue);
     let volume_controls = div()
-        .w(px(260.))
+        .w(px(300.))
         .flex_shrink_0()
         .flex()
         .justify_end()
         .items_center()
-        .gap_2()
+        .gap_1()
+        .child(
+            div()
+                .id("shortcuts-help")
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_xs()
+                .hover(|d| d.bg(theme.hover))
+                .child("?")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.show_shortcuts = !view.show_shortcuts;
+                    cx.notify();
+                })),
+        )
+        .child(
+            div()
+                .id("mini-toggle")
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_xs()
+                .text_color(if view.mini.is_some() {
+                    theme.accent
+                } else {
+                    theme.text
+                })
+                .hover(|d| d.bg(theme.hover))
+                .child("Mini")
+                .on_click(cx.listener(|view, _, window, cx| view.toggle_mini_player(window, cx))),
+        )
         .child(
             div()
                 .id("queue-toggle")

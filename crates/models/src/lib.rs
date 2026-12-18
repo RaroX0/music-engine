@@ -7,6 +7,6 @@ mod catalog;
 mod ids;
 mod playback;
 
-pub use catalog::{Album, Artist, Playlist, Track};
+pub use catalog::{Album, AlbumDetails, Artist, ArtistDetails, Playlist, Track};
 pub use ids::{AlbumId, ArtistId, PlaylistId, TrackId};
 pub use playback::{PlaybackContext, PlaybackState, RepeatMode};

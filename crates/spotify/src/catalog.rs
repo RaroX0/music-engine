@@ -9,9 +9,13 @@ use librespot::core::{SpotifyUri, spotify_id::SpotifyId};
 use librespot::metadata::{self as meta, Metadata};
 use librespot::protocol::playlist4_external::SelectedListContent;
 use protobuf::Message;
-use rusty_models::{Album, Artist, Playlist, PlaylistId, Track, TrackId};
+use rusty_models::{
+    Album, AlbumDetails, AlbumId, Artist, ArtistDetails, ArtistId, Playlist, PlaylistId, Track,
+    TrackId,
+};
 use rusty_repositories::{
-    PlaylistRepository, RepositoryError, RepositoryResult, SavedTrackRepository, TrackRepository,
+    BrowseRepository, PlaylistRepository, RepositoryError, RepositoryResult, SavedTrackRepository,
+    TrackRepository,
 };
 
 use crate::{SpotifySession, WebApi};
@@ -222,6 +226,166 @@ impl SavedTrackRepository for SpotifyCatalog {
         *self.saved.lock().map_err(|_| poisoned())? = Some(saved.clone());
         Ok(saved)
     }
+
+    fn save(&self, track: &Track) -> RepositoryResult<()> {
+        self.web()?
+            .set_track_saved(track.id.as_str(), true)
+            .map_err(backend)?;
+        if let Some(saved) = self.saved.lock().map_err(|_| poisoned())?.as_mut() {
+            saved.retain(|t| t.id != track.id);
+            saved.insert(0, track.clone());
+        }
+        Ok(())
+    }
+
+    fn unsave(&self, id: &TrackId) -> RepositoryResult<()> {
+        self.web()?
+            .set_track_saved(id.as_str(), false)
+            .map_err(backend)?;
+        if let Some(saved) = self.saved.lock().map_err(|_| poisoned())?.as_mut() {
+            saved.retain(|t| &t.id != id);
+        }
+        Ok(())
+    }
+}
+
+/// Most albums (and, separately, singles) shown on an artist page.
+const ARTIST_RELEASES: usize = 24;
+
+impl BrowseRepository for SpotifyCatalog {
+    fn album(&self, id: &AlbumId) -> RepositoryResult<AlbumDetails> {
+        let uri = SpotifyUri::Album {
+            id: SpotifyId::from_base62(id.as_str()).map_err(backend)?,
+        };
+        let album = self
+            .spotify
+            .runtime
+            .block_on(meta::Album::get(&self.spotify.session, &uri))
+            .map_err(backend)?;
+        let kind = match album.album_type {
+            meta::album::AlbumType::SINGLE => "Single",
+            meta::album::AlbumType::EP => "EP",
+            meta::album::AlbumType::COMPILATION => "Compilation",
+            _ => "Album",
+        };
+        let ids: Vec<TrackId> = album
+            .discs
+            .0
+            .iter()
+            .flat_map(|disc| disc.tracks.0.iter())
+            .filter_map(base62)
+            .map(TrackId::new)
+            .collect();
+        let tracks = self.get_many(&ids)?;
+        Ok(AlbumDetails {
+            album: map_album(&album),
+            kind: kind.into(),
+            tracks,
+        })
+    }
+
+    fn artist(&self, id: &ArtistId) -> RepositoryResult<ArtistDetails> {
+        let uri = SpotifyUri::Artist {
+            id: SpotifyId::from_base62(id.as_str()).map_err(backend)?,
+        };
+        let session = &self.spotify.session;
+        let artist = self
+            .spotify
+            .runtime
+            .block_on(meta::Artist::get(session, &uri))
+            .map_err(backend)?;
+
+        // Top songs are per country; prefer the account's own.
+        let country = session.country();
+        let top = artist
+            .top_tracks
+            .0
+            .iter()
+            .find(|t| t.country == country)
+            .or_else(|| artist.top_tracks.0.first());
+        let top_ids: Vec<TrackId> = top
+            .map(|t| {
+                t.tracks
+                    .0
+                    .iter()
+                    .filter_map(base62)
+                    .map(TrackId::new)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let top_tracks = self.get_many(&top_ids)?;
+
+        // Each group holds versions of one release; the first is the main one.
+        let firsts = |groups: &meta::artist::AlbumGroups| -> Vec<SpotifyUri> {
+            groups
+                .0
+                .iter()
+                .filter_map(|g| g.0.0.first().cloned())
+                .take(ARTIST_RELEASES)
+                .collect()
+        };
+        let albums = self.fetch_albums(firsts(&artist.albums));
+        let singles = self.fetch_albums(firsts(&artist.singles));
+
+        Ok(ArtistDetails {
+            artist: Artist {
+                id: id.clone(),
+                name: artist.name.clone(),
+            },
+            portrait: pick_cover(&artist.portrait_group).or_else(|| pick_cover(&artist.portraits)),
+            top_tracks,
+            albums: newest_first(albums),
+            singles: newest_first(singles),
+        })
+    }
+}
+
+impl SpotifyCatalog {
+    /// Loads album headers (name, cover, year), skipping any that fail.
+    fn fetch_albums(&self, uris: Vec<SpotifyUri>) -> Vec<Album> {
+        let session = &self.spotify.session;
+        self.spotify.runtime.block_on(
+            stream::iter(uris)
+                .map(|uri| async move {
+                    match meta::Album::get(session, &uri).await {
+                        Ok(album) => Some(map_album(&album)),
+                        Err(e) => {
+                            log::warn!("skipping album {uri:?}: {e}");
+                            None
+                        }
+                    }
+                })
+                .buffered(CONCURRENCY)
+                .filter_map(|album| async move { album })
+                .collect(),
+        )
+    }
+}
+
+fn newest_first(mut albums: Vec<Album>) -> Vec<Album> {
+    albums.sort_by_key(|a| std::cmp::Reverse(a.year));
+    albums
+}
+
+fn map_album(album: &meta::Album) -> Album {
+    Album {
+        id: base62(&album.id).unwrap_or_default().as_str().into(),
+        name: album.name.clone(),
+        artists: map_artists(&album.artists),
+        cover: pick_cover(&album.covers).or_else(|| pick_cover(&album.cover_group)),
+        year: Some(album.date.year()).filter(|y| *y > 0),
+    }
+}
+
+/// The ~300 px image ("default" size), else whatever there is.
+fn pick_cover(images: &meta::image::Images) -> Option<String> {
+    let image = images
+        .0
+        .iter()
+        .find(|i| i.size == meta::image::ImageSize::DEFAULT)
+        .or_else(|| images.0.first())?;
+    let hex = image.id.to_base16().ok()?;
+    Some(format!("https://i.scdn.co/image/{hex}"))
 }
 
 impl PlaylistRepository for SpotifyCatalog {
@@ -347,6 +511,8 @@ fn map_track(id: TrackId, track: meta::Track) -> Track {
             id: base62(&track.album.id).unwrap_or_default().as_str().into(),
             name: track.album.name.clone(),
             artists: map_artists(&track.album.artists),
+            cover: pick_cover(&track.album.covers),
+            year: None,
         },
         duration: Duration::from_millis(u64::try_from(track.duration).unwrap_or(0)),
     }
