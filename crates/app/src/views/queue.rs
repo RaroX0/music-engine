@@ -33,12 +33,10 @@ pub(super) fn render(
         .flex_col()
         .p_6()
         .gap_4();
-    let Some(api) = view.api() else {
-        return panel;
-    };
-    let queue = match api.queue() {
-        Ok(queue) => queue,
-        Err(e) => return panel.child(div().text_color(theme.accent).child(e.to_string())),
+    let queue = match &view.queue {
+        Some(Ok(queue)) => queue,
+        Some(Err(e)) => return panel.child(div().text_color(theme.accent).child(e.to_string())),
+        None => return panel,
     };
 
     let heading = |text: String| {

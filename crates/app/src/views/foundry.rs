@@ -13,11 +13,56 @@ use gpui::{
 
 use crate::theme::Theme;
 
+/// The Windows 11 icon font. Its glyphs sit centered in their box, unlike
+/// text symbols such as ▶ or ⌕ whose position depends on the text font.
+pub(super) const ICON_FONT: &str = "Segoe Fluent Icons";
+
+/// Icon glyphs in [`ICON_FONT`].
+pub(super) mod glyph {
+    pub(in crate::views) const HOME: &str = "\u{E80F}";
+    pub(in crate::views) const SEARCH: &str = "\u{E721}";
+    pub(in crate::views) const PLAY: &str = "\u{E768}";
+    pub(in crate::views) const PAUSE: &str = "\u{E769}";
+    pub(in crate::views) const HEART: &str = "\u{EB51}";
+    pub(in crate::views) const HEART_FILLED: &str = "\u{EB52}";
+    pub(in crate::views) const PIN: &str = "\u{E840}";
+    pub(in crate::views) const BACK: &str = "\u{E72B}";
+    pub(in crate::views) const PREVIOUS: &str = "\u{E892}";
+    pub(in crate::views) const NEXT: &str = "\u{E893}";
+    pub(in crate::views) const OPEN: &str = "\u{E8A7}";
+    pub(in crate::views) const CLOSE: &str = "\u{E8BB}";
+}
+
+/// An icon centered in a square box `size` wide.
+pub(super) fn icon(glyph: &'static str, size: f32) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .size(px(size + 6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_family(ICON_FONT)
+        .text_size(px(size))
+        .line_height(px(size + 6.))
+        .child(glyph)
+}
+
+/// The heart for liked (filled) or not-liked songs.
+pub(super) fn heart(liked: bool) -> &'static str {
+    if liked {
+        glyph::HEART_FILLED
+    } else {
+        glyph::HEART
+    }
+}
+
 /// How hard the boiler works while music plays (0 to 1). Drives the
 /// tremble, the gears and the gauge.
 const PRESSURE: f32 = 0.30;
 /// The simulated beat. Nothing listens to the audio.
 const BPM: f32 = 112.0;
+/// One breath of the cover glow on Home, in seconds.
+const GLOW_PERIOD: f32 = 1.6;
 
 /// Decoration motion, advanced once per drawn frame.
 pub(super) struct Motion {
@@ -37,6 +82,8 @@ pub(super) struct Motion {
     pub(super) offset: (f32, f32),
     /// Gauge reading, 0 to 1.
     pub(super) needle: f32,
+    /// The cover glow on Home: breathes while playing (0 to 1).
+    pub(super) glow: f32,
 }
 
 impl Default for Motion {
@@ -52,6 +99,7 @@ impl Default for Motion {
             jitter: (0.0, 0.0),
             offset: (0.0, 0.0),
             needle: 0.0,
+            glow: 0.2,
         }
     }
 }
@@ -78,11 +126,16 @@ impl Motion {
             .map_or(0.016, |last| (now - last).as_secs_f32().min(0.05));
         self.last = Some(now);
         let pressure = PRESSURE * if playing { 1.0 } else { 0.15 };
+        let seconds = (now - self.epoch).as_secs_f32();
         let beat = if playing {
-            let phase = (now - self.epoch).as_secs_f32() * BPM / 60.0;
-            (1.0 - phase.fract()).powi(3)
+            (1.0 - (seconds * BPM / 60.0).fract()).powi(3)
         } else {
             0.0
+        };
+        self.glow = if playing && !reduce {
+            0.5 - 0.5 * (seconds * TAU / GLOW_PERIOD).cos()
+        } else {
+            0.2
         };
 
         let amp = if reduce {
@@ -381,10 +434,11 @@ pub(super) fn backdrop(theme: &Theme, motion: &Motion) -> impl IntoElement {
 }
 
 /// The play button's valve wheel: a brass rim, five spokes and a hub.
-pub(super) fn valve(degrees: f32, theme: &Theme) -> impl IntoElement {
+pub(super) fn valve(degrees: f32, playing: bool, theme: &Theme) -> impl IntoElement {
     let rim = theme.brass;
     let spoke = theme.brass.opacity(0.75);
     let hub = theme.iron;
+    let mark = theme.text;
     canvas(
         |_, _, _| {},
         move |b, (), window, _| {
@@ -404,6 +458,26 @@ pub(super) fn valve(degrees: f32, theme: &Theme) -> impl IntoElement {
                 polyline(&circle_points(c, r * 0.5, 28), 1.5, true),
                 rim,
             );
+            // Play or pause, centered on the hub (a triangle's visual centre
+            // is right of its box's centre, so it is shifted back a little).
+            let s = r * 0.22;
+            if playing {
+                for dx in [-s * 0.45, s * 0.45] {
+                    let bar = Bounds::new(
+                        point(c.x + px(dx - s * 0.18), c.y - px(s * 0.8)),
+                        gpui::size(px(s * 0.36), px(s * 1.6)),
+                    );
+                    window.paint_quad(fill(bar, mark).corner_radii(px(0.8)));
+                }
+            } else {
+                let x = c.x - px(s * 0.25);
+                let tri = [
+                    point(x - px(s * 0.55), c.y - px(s * 0.85)),
+                    point(x + px(s * 1.0), c.y),
+                    point(x - px(s * 0.55), c.y + px(s * 0.85)),
+                ];
+                paint(window, polygon(&tri), mark);
+            }
         },
     )
     .absolute()

@@ -8,6 +8,7 @@ use rusty_models::{
     Album, AlbumDetails, AlbumId, ArtistDetails, ArtistId, PlaybackContext, TrackId,
 };
 
+use super::foundry::{self, glyph};
 use super::library::{song_menu_button, song_menu_handlers};
 use super::track_list::{artist_links, cover, track_row, track_table};
 use super::{MainPanel, Page, RootView};
@@ -189,12 +190,15 @@ pub(super) fn back_link(
         d.child(
             div()
                 .id("back")
-                .w(px(64.))
+                .flex()
+                .items_center()
+                .gap_1()
                 .text_xs()
                 .text_color(theme.text_muted)
                 .cursor_pointer()
                 .hover(|d| d.text_color(theme.text))
-                .child("← Back")
+                .child(foundry::icon(glyph::BACK, 10.))
+                .child("Back")
                 .on_click(cx.listener(|view, _, _, cx| view.go_back(cx))),
         )
     })
@@ -223,7 +227,11 @@ fn play_button(id: &'static str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
         .text_xs()
         .cursor_pointer()
         .hover(|d| d.opacity(0.85))
-        .child("▶ Play")
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(foundry::icon(glyph::PLAY, 10.))
+        .child("Play")
 }
 
 /// An album page: cover, name, artists, year, and its songs.

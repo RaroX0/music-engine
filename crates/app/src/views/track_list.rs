@@ -9,6 +9,7 @@ use gpui::{
 use rusty_models::{Artist, Track};
 
 use super::RootView;
+use super::foundry::{self, glyph};
 use super::library::{song_menu_button, song_menu_handlers};
 use crate::theme::Theme;
 
@@ -159,11 +160,8 @@ pub(super) fn track_row(
                 } else {
                     theme.text_muted
                 })
-                .child(if is_playing {
-                    "▶".to_string()
-                } else {
-                    (i % 1000 + 1).to_string()
-                }),
+                .when(is_playing, |d| d.child(foundry::icon(glyph::PLAY, 10.)))
+                .when(!is_playing, |d| d.child((i % 1000 + 1).to_string())),
         )
         .child(cover(track.album.cover.clone(), px(40.), theme).mr_3())
         .child(
@@ -218,7 +216,9 @@ pub(super) fn track_row(
                     d.opacity(0.).group_hover("track-row", |d| d.opacity(1.))
                 })
                 .hover(|d| d.text_color(theme.text))
-                .child(if liked { "♥" } else { "♡" })
+                .flex()
+                .justify_center()
+                .child(foundry::icon(foundry::heart(liked), 11.))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, _, _, cx| {
@@ -398,10 +398,14 @@ fn actions(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl I
             .text_xs()
             .cursor_pointer()
             .hover(|d| d.opacity(0.85))
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(foundry::icon(glyph::PLAY, 10.))
             .child(if view.playback.shuffle {
-                "▶ Shuffle play"
+                "Shuffle play"
             } else {
-                "▶ Play"
+                "Play"
             })
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.command(cx, |api| api.play_playlist_from_start(&play_id));

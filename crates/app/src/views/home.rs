@@ -5,18 +5,16 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, BoxShadow, Context, FontWeight, IntoElement, Window, div, point,
-    prelude::*, pulsating_between, px,
+    prelude::*, px,
 };
 
 use super::search::search_field;
 use super::track_list::{artist_links, cover, track_row};
-use super::{MainPanel, RootView};
+use super::{MainPanel, RootView, foundry};
 use crate::theme::Theme;
 
 /// How many upcoming songs home lists.
 const UP_NEXT_SHOWN: usize = 6;
-/// One glow cycle (a relaxed ~75 bpm pulse; Spotify gives no tempo).
-const PULSE: Duration = Duration::from_millis(800);
 
 pub(super) fn render(
     view: &RootView,
@@ -135,20 +133,12 @@ fn now_playing(
         .bg(theme.iron)
         .border_2()
         .border_color(theme.brass.opacity(0.7));
-    let art_frame = if view.playback.is_playing {
-        art_frame
-            .child(art)
-            .with_animation(
-                "beat",
-                Animation::new(PULSE)
-                    .repeat()
-                    .with_easing(pulsating_between(0.0, 1.0)),
-                move |el, delta| el.shadow(glow(delta)),
-            )
-            .into_any_element()
-    } else {
-        art_frame.shadow(glow(0.2)).child(art).into_any_element()
-    };
+    // Advanced with the other decorations (see foundry::Motion), so it
+    // needs no animation of its own.
+    let art_frame = art_frame
+        .shadow(glow(view.motion.glow))
+        .child(art)
+        .into_any_element();
 
     let album_id = track.album.id.clone();
     let liked = view.liked.contains(&track.id);
@@ -176,8 +166,6 @@ fn now_playing(
                 .child(
                     div()
                         .id("home-like")
-                        .px_2()
-                        .text_lg()
                         .cursor_pointer()
                         .text_color(if liked {
                             theme.accent
@@ -185,7 +173,7 @@ fn now_playing(
                             theme.text_muted
                         })
                         .hover(|d| d.text_color(theme.text))
-                        .child(if liked { "♥" } else { "♡" })
+                        .child(foundry::icon(foundry::heart(liked), 16.))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.toggle_like(like_id.clone(), cx);
                         })),
@@ -221,15 +209,11 @@ fn now_playing(
                 .id("home-now-playing")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                // Room inside the scroll area for the art's glow, which the
-                // scroll area would otherwise cut off with hard edges.
-                .mx(px(-24.))
-                .px_6()
-                .mt(px(-16.))
-                .pt_4()
                 .flex()
-                .when(narrow, |d| d.flex_col().gap_6())
+                // Only the stacked (narrow) layout can run out of room, so
+                // only it scrolls; a scroll area would also clip the art's
+                // glow with hard edges.
+                .when(narrow, |d| d.overflow_y_scroll().flex_col().gap_6())
                 .when(!narrow, |d| d.gap_10())
                 .child(left)
                 .child(up_next(view, theme, cx)),
@@ -265,7 +249,7 @@ fn up_next(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl I
                     .on_click(cx.listener(|view, _, _, cx| view.navigate_to_queue(cx))),
             ),
     );
-    let Some(queue) = view.api().and_then(|api| api.queue().ok()) else {
+    let Some(Ok(queue)) = &view.queue else {
         return column;
     };
 

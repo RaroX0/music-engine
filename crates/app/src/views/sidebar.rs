@@ -7,6 +7,7 @@ use crate::theme::Theme;
 
 fn nav_row(
     id: &'static str,
+    icon: &'static str,
     label: &'static str,
     active: bool,
     theme: &Theme,
@@ -18,9 +19,13 @@ fn nav_row(
         .rounded_md()
         .cursor_pointer()
         .font_weight(FontWeight::SEMIBOLD)
+        .flex()
+        .items_center()
+        .gap_2()
         .when(active, |d| d.bg(theme.selected).text_color(theme.text))
         .when(!active, |d| d.text_color(theme.text_muted))
         .hover(|d| d.bg(theme.hover).text_color(theme.text))
+        .child(foundry::icon(icon, 13.))
         .child(label)
 }
 
@@ -61,7 +66,7 @@ pub(super) fn render(
                     .child(playlist.name.clone()),
             )
             .when(is_pinned, |row| {
-                row.child(div().text_xs().text_color(theme.accent).child("📌"))
+                row.child(foundry::icon(foundry::glyph::PIN, 11.).text_color(theme.accent))
             })
             .on_click(cx.listener(move |this, _, _, cx| this.open_playlist(id.clone(), cx)))
     });
@@ -96,7 +101,8 @@ pub(super) fn render(
         .child(
             nav_row(
                 "nav-home",
-                "⌂  Home",
+                foundry::glyph::HOME,
+                "Home",
                 matches!(view.panel, MainPanel::Home),
                 theme,
             )
@@ -105,7 +111,8 @@ pub(super) fn render(
         .child(
             nav_row(
                 "nav-search",
-                "⌕  Search",
+                foundry::glyph::SEARCH,
+                "Search",
                 matches!(view.panel, MainPanel::Search(_)),
                 theme,
             )

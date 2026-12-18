@@ -10,7 +10,7 @@ use gpui::{
 use rusty_api::{Api, ApiResult};
 use rusty_models::RepeatMode;
 
-use super::titlebar::ICON_FONT;
+use super::foundry::{ICON_FONT, glyph};
 use super::track_list::{artist_links, cover};
 use super::{MainPanel, RootView, Slider, foundry};
 use crate::theme::Theme;
@@ -83,7 +83,6 @@ fn now_playing(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> gp
     .child(
         div()
             .id("now-like")
-            .px_2()
             .rounded_md()
             .cursor_pointer()
             .text_color(if liked {
@@ -92,7 +91,7 @@ fn now_playing(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> gp
                 theme.text_muted
             })
             .hover(|d| d.text_color(theme.text))
-            .child(if liked { "♥" } else { "♡" })
+            .child(foundry::icon(foundry::heart(liked), 12.))
             .on_click(cx.listener(move |view, _, _, cx| view.toggle_like(like_id.clone(), cx))),
     )
     .into_any_element()
@@ -129,11 +128,11 @@ pub(super) fn render(
             cx,
             |api| api.toggle_shuffle(),
         ))
-        .child(control("prev", "\u{E892}", false, theme, cx, |api| {
+        .child(control("prev", glyph::PREVIOUS, false, theme, cx, |api| {
             api.previous()
         }))
         .child(valve_button(view, theme, cx))
-        .child(control("next", "\u{E893}", false, theme, cx, |api| {
+        .child(control("next", glyph::NEXT, false, theme, cx, |api| {
             api.next()
         }))
         .child(control(
@@ -310,14 +309,7 @@ fn valve_button(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> i
         .cursor_pointer()
         .text_color(theme.text)
         .hover(|d| d.text_color(theme.brass))
-        .child(foundry::valve(view.motion.valve, theme))
-        .child(
-            div()
-                .relative()
-                .font_family(ICON_FONT)
-                .text_size(px(13.))
-                .child(if playing { "\u{E769}" } else { "\u{E768}" }),
-        )
+        .child(foundry::valve(view.motion.valve, playing, theme))
         .on_click(cx.listener(|view, _, _, cx| {
             view.motion.kick_valve();
             view.command(cx, |api| api.toggle_play());

@@ -9,7 +9,7 @@ use super::browse::back_link;
 use super::library::{song_menu_button, song_menu_handlers};
 use super::text_input::{TextKey, apply_key};
 use super::track_list::{track_row, track_table};
-use super::{MainPanel, RootView, SearchResults};
+use super::{MainPanel, RootView, SearchResults, foundry};
 use crate::theme::Theme;
 
 /// Pause after the last keystroke before searching.
@@ -124,19 +124,33 @@ pub(super) fn search_field(
     cx: &mut Context<RootView>,
 ) -> impl IntoElement {
     let focused = view.search_focus.is_focused(window);
-    let text = if view.query.is_empty() && !focused {
-        div()
-            .text_color(theme.text_muted)
-            .child("What do you want to listen to?")
-    } else {
-        div()
-            .flex()
-            .min_w_0()
-            .child(div().truncate().child(view.query.clone()))
-            .when(focused, |d| {
-                d.child(div().text_color(theme.accent).child("|"))
-            })
-    };
+    let line = if large { 26. } else { 20. };
+    // A thin caret bar, the height of the text, right after what's typed.
+    let caret = div()
+        .flex_shrink_0()
+        .w(px(2.))
+        .h(px(line - 6.))
+        .rounded_full()
+        .bg(theme.accent);
+    let text = div()
+        .flex_1()
+        .min_w_0()
+        .h(px(line))
+        .flex()
+        .items_center()
+        .when(!view.query.is_empty(), |d| {
+            d.child(div().truncate().child(view.query.clone()))
+        })
+        .when(focused, |d| d.child(caret))
+        .when(view.query.is_empty(), |d| {
+            d.child(
+                div()
+                    .truncate()
+                    .ml(px(if focused { 4. } else { 0. }))
+                    .text_color(theme.text_muted)
+                    .child("What do you want to listen to?"),
+            )
+        });
 
     div()
         .id("search-box")
@@ -162,7 +176,10 @@ pub(super) fn search_field(
         .cursor_text()
         .when(large, |d| d.px_5().py_3().text_lg())
         .when(!large, |d| d.px_4().py_2())
-        .child(div().text_color(theme.text_muted).child("⌕"))
+        .child(
+            foundry::icon(foundry::glyph::SEARCH, if large { 16. } else { 13. })
+                .text_color(theme.text_muted),
+        )
         .child(text)
 }
 

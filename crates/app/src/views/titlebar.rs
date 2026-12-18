@@ -13,8 +13,7 @@ use crate::theme::Theme;
 
 /// Title bar height.
 pub(super) const HEIGHT: f32 = 34.;
-/// The Windows 11 icon font: the same glyphs Windows draws itself.
-pub(super) const ICON_FONT: &str = "Segoe Fluent Icons";
+use super::foundry::ICON_FONT;
 
 pub(super) fn render(theme: &Theme, window: &Window, _cx: &mut Context<RootView>) -> AnyElement {
     let maximized = window.is_maximized();

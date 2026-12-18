@@ -22,3 +22,11 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["fon
 [workspace.lints.clippy]
 unwrap_used = "warn"
 expect_used = "warn"
+
+# Animations stutter in a fully unoptimized build. Optimize dependencies
+# (GPUI above all) fully and our own code lightly; debugging still works.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

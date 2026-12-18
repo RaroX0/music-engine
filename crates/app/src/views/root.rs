@@ -25,6 +25,9 @@ use super::{
 };
 use crate::theme::Theme;
 
+/// How often the decorations redraw while music plays.
+const DECOR_FRAME: Duration = Duration::from_millis(33);
+
 /// How often the player bar refreshes its position.
 const TICK: Duration = Duration::from_millis(500);
 
@@ -151,6 +154,11 @@ pub struct RootView {
     pending_playback: Option<PlaybackState>,
     /// A playlist to open once the steam covers the window.
     pending_playlist: Option<PlaylistId>,
+    /// What plays next, refreshed with the playback state rather than on
+    /// every drawn frame.
+    pub(super) queue: Option<rusty_api::ApiResult<rusty_api::QueueSnapshot>>,
+    /// Whether a decoration frame is already scheduled.
+    decor_tick: bool,
     /// Whether the window is narrow (smaller sidebar, fewer buttons).
     pub(super) compact: bool,
     /// Where a volume dial drag started (pointer y) and the volume then.
@@ -190,6 +198,8 @@ impl RootView {
             pending_playlist: None,
             dial_anchor: None,
             compact: false,
+            queue: None,
+            decor_tick: false,
         };
         view.root_focus.focus(window, cx);
         // The mini player closes with the main window.
@@ -293,10 +303,12 @@ impl RootView {
 
     fn refresh_playback(&mut self, cx: &App) {
         let Some(api) = self.api() else { return };
+        let queue = api.queue();
         match api.playback_state() {
             Ok(state) => self.apply_playback(state, cx.reduce_motion()),
             Err(err) => self.error = Some(err.to_string()),
         }
+        self.queue = Some(queue);
     }
 
     /// Shows the new playback state, or, when the song changed, holds it
@@ -343,8 +355,21 @@ impl RootView {
         let playing = self.playback.is_playing;
         let rising = self.steam.before_swap().then(|| self.steam.cover());
         self.motion.advance(playing, rising, reduce);
-        if tick.running || (playing && !reduce) {
+        if tick.running {
+            // Steam plays at full frame rate.
             window.request_animation_frame();
+        } else if playing && !reduce && !self.decor_tick {
+            // Gears, tremble, gauge and glow are slow: 30 frames a second
+            // looks the same and halves the work of redrawing the window.
+            self.decor_tick = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(DECOR_FRAME).await;
+                let _ = this.update(cx, |view, cx| {
+                    view.decor_tick = false;
+                    cx.notify();
+                });
+            })
+            .detach();
         }
     }
 
