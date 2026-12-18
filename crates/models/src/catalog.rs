@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::{AlbumId, ArtistId, PlaylistId, TrackId};
 
 /// A performer credited on tracks and albums.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Artist {
     /// Spotify id.
     pub id: ArtistId,
@@ -14,7 +14,7 @@ pub struct Artist {
 }
 
 /// An album or single.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Album {
     /// Spotify id.
     pub id: AlbumId,
@@ -22,10 +22,40 @@ pub struct Album {
     pub name: String,
     /// Credited artists, primary first.
     pub artists: Vec<Artist>,
+    /// Cover art URL (about 300 px), if known.
+    pub cover: Option<String>,
+    /// Release year, if known.
+    pub year: Option<i32>,
+}
+
+/// An album with its songs, for the album page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AlbumDetails {
+    /// The album.
+    pub album: Album,
+    /// "Album", "Single", "EP" or "Compilation".
+    pub kind: String,
+    /// Songs in disc and track order.
+    pub tracks: Vec<Track>,
+}
+
+/// An artist with their popular songs and releases, for the artist page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArtistDetails {
+    /// The artist.
+    pub artist: Artist,
+    /// Portrait URL, if there is one.
+    pub portrait: Option<String>,
+    /// Their most played songs.
+    pub top_tracks: Vec<Track>,
+    /// Albums, newest first.
+    pub albums: Vec<Album>,
+    /// Singles and EPs, newest first.
+    pub singles: Vec<Album>,
 }
 
 /// A playable track.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Track {
     /// Spotify id.
     pub id: TrackId,

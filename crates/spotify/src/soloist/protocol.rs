@@ -97,6 +97,21 @@ pub(super) struct Decorations {
     creators: Vec<Parent>,
     #[serde(default)]
     playback: Option<PlaybackInfo>,
+    #[serde(default)]
+    visual_identity: Option<VisualIdentity>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct VisualIdentity {
+    #[serde(default)]
+    cover: Vec<Cover>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct Cover {
+    url: String,
+    #[serde(default)]
+    size: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -160,12 +175,26 @@ impl Item {
                 id: e.id("album").unwrap_or_default().as_str().into(),
                 name: e.name(),
                 artists: artists.clone(),
+                ..Album::default()
             })
             .unwrap_or_else(|| Album {
-                id: "".into(),
-                name: String::new(),
                 artists: artists.clone(),
+                ..Album::default()
             });
+        let covers = self
+            .decorations
+            .visual_identity
+            .as_ref()
+            .map(|v| v.cover.as_slice())
+            .unwrap_or_default();
+        let album = Album {
+            cover: covers
+                .iter()
+                .find(|c| c.size == "default")
+                .or_else(|| covers.first())
+                .map(|c| c.url.clone()),
+            ..album
+        };
         Some(Track {
             id: id.as_str().into(),
             name: self.name(),

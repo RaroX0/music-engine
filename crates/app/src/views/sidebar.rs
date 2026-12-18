@@ -14,7 +14,7 @@ pub(super) fn render(
     // No playlist is highlighted while search results are showing.
     let selected_id = match view.panel {
         MainPanel::Playlist => view.selected.as_ref().map(|s| s.playlist.id.clone()),
-        MainPanel::Search(_) | MainPanel::Queue => None,
+        _ => None,
     };
 
     let rows = view.playlists.iter().enumerate().map(|(i, playlist)| {

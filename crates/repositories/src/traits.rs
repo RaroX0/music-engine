@@ -1,4 +1,6 @@
-use rusty_models::{Playlist, PlaylistId, Track, TrackId};
+use rusty_models::{
+    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Playlist, PlaylistId, Track, TrackId,
+};
 
 use crate::RepositoryResult;
 
@@ -16,10 +18,25 @@ pub trait TrackRepository: Send + Sync {
     fn find_by_text(&self, query: &str) -> RepositoryResult<Vec<Track>>;
 }
 
-/// Loads the user's saved ("liked") tracks.
+/// Loads and changes the user's saved ("liked") tracks.
 pub trait SavedTrackRepository: Send + Sync {
     /// Saved tracks, most recently saved first.
     fn saved_tracks(&self) -> RepositoryResult<Vec<Track>>;
+
+    /// Saves (likes) a track; it goes to the top of the list.
+    fn save(&self, track: &Track) -> RepositoryResult<()>;
+
+    /// Removes a track from the saved list.
+    fn unsave(&self, id: &TrackId) -> RepositoryResult<()>;
+}
+
+/// Loads albums and artists for browsing.
+pub trait BrowseRepository: Send + Sync {
+    /// An album and its songs.
+    fn album(&self, id: &AlbumId) -> RepositoryResult<AlbumDetails>;
+
+    /// An artist, their popular songs and their releases.
+    fn artist(&self, id: &ArtistId) -> RepositoryResult<ArtistDetails>;
 }
 
 /// Loads and stores playlists.

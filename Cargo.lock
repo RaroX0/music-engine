@@ -5566,8 +5566,10 @@ dependencies = [
  "anyhow",
  "dirs",
  "dotenvy",
+ "futures",
  "gpui",
  "gpui_platform",
+ "reqwest",
  "rusty-api",
  "rusty-models",
 ]

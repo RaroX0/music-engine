@@ -5,11 +5,13 @@ mod sample;
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use rusty_models::{Playlist, PlaylistId, Track, TrackId};
+use rusty_models::{
+    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Playlist, PlaylistId, Track, TrackId,
+};
 
 use crate::{
-    PinRepository, PlaylistRepository, RepositoryError, RepositoryResult, SavedTrackRepository,
-    TrackRepository,
+    BrowseRepository, PinRepository, PlaylistRepository, RepositoryError, RepositoryResult,
+    SavedTrackRepository, TrackRepository,
 };
 
 pub use sample::sample_catalog;
@@ -49,6 +51,76 @@ impl SavedTrackRepository for InMemoryCatalog {
     fn saved_tracks(&self) -> RepositoryResult<Vec<Track>> {
         let ids = self.saved.read().map_err(poisoned)?.clone();
         self.get_many(&ids)
+    }
+
+    fn save(&self, track: &Track) -> RepositoryResult<()> {
+        self.tracks
+            .write()
+            .map_err(poisoned)?
+            .entry(track.id.clone())
+            .or_insert_with(|| track.clone());
+        let mut saved = self.saved.write().map_err(poisoned)?;
+        saved.retain(|id| id != &track.id);
+        saved.insert(0, track.id.clone());
+        Ok(())
+    }
+
+    fn unsave(&self, id: &TrackId) -> RepositoryResult<()> {
+        self.saved.write().map_err(poisoned)?.retain(|s| s != id);
+        Ok(())
+    }
+}
+
+impl BrowseRepository for InMemoryCatalog {
+    fn album(&self, id: &AlbumId) -> RepositoryResult<AlbumDetails> {
+        let tracks = self.tracks.read().map_err(poisoned)?;
+        let mut songs: Vec<Track> = tracks
+            .values()
+            .filter(|t| &t.album.id == id)
+            .cloned()
+            .collect();
+        songs.sort_by(|a, b| a.id.cmp(&b.id));
+        let album =
+            songs
+                .first()
+                .map(|t| t.album.clone())
+                .ok_or_else(|| RepositoryError::NotFound {
+                    kind: "album",
+                    id: id.to_string(),
+                })?;
+        Ok(AlbumDetails {
+            album,
+            kind: "Album".into(),
+            tracks: songs,
+        })
+    }
+
+    fn artist(&self, id: &ArtistId) -> RepositoryResult<ArtistDetails> {
+        let tracks = self.tracks.read().map_err(poisoned)?;
+        let mut songs: Vec<Track> = tracks
+            .values()
+            .filter(|t| t.artists.iter().any(|a| &a.id == id))
+            .cloned()
+            .collect();
+        songs.sort_by(|a, b| a.id.cmp(&b.id));
+        let artist = songs
+            .iter()
+            .flat_map(|t| t.artists.iter())
+            .find(|a| &a.id == id)
+            .cloned()
+            .ok_or_else(|| RepositoryError::NotFound {
+                kind: "artist",
+                id: id.to_string(),
+            })?;
+        let mut albums: Vec<_> = songs.iter().map(|t| t.album.clone()).collect();
+        albums.dedup_by(|a, b| a.id == b.id);
+        Ok(ArtistDetails {
+            artist,
+            portrait: None,
+            top_tracks: songs,
+            albums,
+            singles: Vec::new(),
+        })
     }
 }
 

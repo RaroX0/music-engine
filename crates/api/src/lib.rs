@@ -6,10 +6,14 @@
 
 mod error;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use rusty_models::{PlaybackContext, PlaybackState, Playlist, PlaylistId, Track, TrackId};
+use rusty_models::{
+    AlbumDetails, AlbumId, ArtistDetails, ArtistId, PlaybackContext, PlaybackState, Playlist,
+    PlaylistId, Track, TrackId,
+};
 use rusty_repositories::file::FilePins;
 use rusty_repositories::memory::sample_catalog;
 use rusty_services::{LibraryService, PlaybackService, Player, SilentPlayer};
@@ -45,6 +49,7 @@ impl Api {
     pub fn wireframe() -> Self {
         let catalog = Arc::new(sample_catalog());
         Self::from_parts(
+            catalog.clone(),
             catalog.clone(),
             catalog.clone(),
             catalog.clone(),
@@ -95,6 +100,7 @@ impl Api {
             catalog.clone(),
             catalog.clone(),
             pins,
+            catalog.clone(),
             player,
         );
         api.account = Some(account);
@@ -115,12 +121,13 @@ impl Api {
         playlists: Arc<dyn rusty_repositories::PlaylistRepository>,
         saved: Arc<dyn rusty_repositories::SavedTrackRepository>,
         pins: Arc<dyn rusty_repositories::PinRepository>,
+        browse: Arc<dyn rusty_repositories::BrowseRepository>,
         player: Arc<dyn Player>,
     ) -> Self {
         let playback = Arc::new(PlaybackService::new(player));
         playback.attach();
         Self {
-            library: Arc::new(LibraryService::new(tracks, playlists, saved, pins)),
+            library: Arc::new(LibraryService::new(tracks, playlists, saved, pins, browse)),
             playback,
             account: None,
             catalog: None,
@@ -158,6 +165,26 @@ impl Api {
     /// What's playing right now.
     pub fn playback_state(&self) -> ApiResult<PlaybackState> {
         Ok(self.playback.state()?)
+    }
+
+    /// An album and its songs.
+    pub fn album(&self, id: &AlbumId) -> ApiResult<AlbumDetails> {
+        Ok(self.library.album(id)?)
+    }
+
+    /// An artist with their popular songs and releases.
+    pub fn artist(&self, id: &ArtistId) -> ApiResult<ArtistDetails> {
+        Ok(self.library.artist(id)?)
+    }
+
+    /// Ids of every liked song.
+    pub fn liked_ids(&self) -> ApiResult<HashSet<TrackId>> {
+        Ok(self.library.liked_ids()?)
+    }
+
+    /// Likes or unlikes a song. Returns whether it is liked now.
+    pub fn toggle_like(&self, id: &TrackId) -> ApiResult<bool> {
+        Ok(self.library.toggle_like(id)?)
     }
 
     /// What plays next: songs queued by hand, then the rest of the context.
@@ -218,6 +245,17 @@ impl Api {
     /// Jumps to a later song in the current playlist or list.
     pub fn skip_to_upcoming(&self, index: usize) -> ApiResult<()> {
         Ok(self.playback.skip_to_upcoming(index)?)
+    }
+
+    /// Plays a list from `index`, remembering where it came from (an album
+    /// or an artist's popular songs).
+    pub fn play_in_context(
+        &self,
+        tracks: Vec<Track>,
+        index: usize,
+        context: PlaybackContext,
+    ) -> ApiResult<()> {
+        Ok(self.playback.play_queue(tracks, index, context)?)
     }
 
     /// Plays an arbitrary list of tracks (e.g. search results) from `index`.

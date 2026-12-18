@@ -1,10 +1,13 @@
 //! Browsing and organising the user's library, and searching the catalog.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use rusty_models::{Playlist, PlaylistId, Track, TrackId};
+use rusty_models::{
+    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Playlist, PlaylistId, Track, TrackId,
+};
 use rusty_repositories::{
-    PinRepository, PlaylistRepository, SavedTrackRepository, TrackRepository,
+    BrowseRepository, PinRepository, PlaylistRepository, SavedTrackRepository, TrackRepository,
 };
 
 use crate::{ServiceError, ServiceResult};
@@ -20,6 +23,7 @@ pub struct LibraryService {
     playlists: Arc<dyn PlaylistRepository>,
     saved: Arc<dyn SavedTrackRepository>,
     pins: Arc<dyn PinRepository>,
+    browse: Arc<dyn BrowseRepository>,
 }
 
 impl LibraryService {
@@ -29,13 +33,46 @@ impl LibraryService {
         playlists: Arc<dyn PlaylistRepository>,
         saved: Arc<dyn SavedTrackRepository>,
         pins: Arc<dyn PinRepository>,
+        browse: Arc<dyn BrowseRepository>,
     ) -> Self {
         Self {
             tracks,
             playlists,
             saved,
             pins,
+            browse,
         }
+    }
+
+    /// An album and its songs.
+    pub fn album(&self, id: &AlbumId) -> ServiceResult<AlbumDetails> {
+        Ok(self.browse.album(id)?)
+    }
+
+    /// An artist with their popular songs and releases.
+    pub fn artist(&self, id: &ArtistId) -> ServiceResult<ArtistDetails> {
+        Ok(self.browse.artist(id)?)
+    }
+
+    /// Ids of every liked song.
+    pub fn liked_ids(&self) -> ServiceResult<HashSet<TrackId>> {
+        Ok(self
+            .saved
+            .saved_tracks()?
+            .into_iter()
+            .map(|t| t.id)
+            .collect())
+    }
+
+    /// Likes or unlikes a song. Returns whether it is liked now.
+    pub fn toggle_like(&self, id: &TrackId) -> ServiceResult<bool> {
+        let liked = self.liked_ids()?.contains(id);
+        if liked {
+            self.saved.unsave(id)?;
+        } else {
+            self.saved.save(&self.tracks.get(id)?)?;
+        }
+        Ok(!liked)
     }
 
     /// The library in display order: "Liked Songs", then pinned playlists in
@@ -227,7 +264,39 @@ mod tests {
 
     fn service() -> LibraryService {
         let catalog = Arc::new(sample_catalog());
-        LibraryService::new(catalog.clone(), catalog.clone(), catalog.clone(), catalog)
+        LibraryService::new(
+            catalog.clone(),
+            catalog.clone(),
+            catalog.clone(),
+            catalog.clone(),
+            catalog,
+        )
+    }
+
+    #[test]
+    fn liking_toggles_and_shows_in_liked_songs() -> ServiceResult<()> {
+        let svc = service();
+        let song = svc.search("pattern")?.remove(0);
+        assert!(!svc.liked_ids()?.contains(&song.id));
+        assert!(svc.toggle_like(&song.id)?);
+        let (_, liked) = svc.playlist_with_tracks(&PlaylistId::liked_songs())?;
+        assert_eq!(liked.first().map(|t| &t.id), Some(&song.id));
+        assert!(!svc.toggle_like(&song.id)?);
+        assert!(!svc.liked_ids()?.contains(&song.id));
+        Ok(())
+    }
+
+    #[test]
+    fn albums_and_artists_list_their_songs() -> ServiceResult<()> {
+        let svc = service();
+        let song = svc.search("pattern")?.remove(0);
+        let album = svc.album(&song.album.id)?;
+        assert_eq!(album.album.name, "Impl Display");
+        assert_eq!(album.tracks.len(), 2);
+        let artist = svc.artist(&song.artists[0].id)?;
+        assert_eq!(artist.artist.name, "The Traits");
+        assert_eq!(artist.albums.len(), 1);
+        Ok(())
     }
 
     #[test]

@@ -515,6 +515,7 @@ mod tests {
                 id: "al".into(),
                 name: "Al".into(),
                 artists: vec![artist],
+                ..Album::default()
             },
             duration: Duration::from_secs(100),
         }

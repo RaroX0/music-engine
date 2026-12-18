@@ -25,10 +25,12 @@ const API: &str = "https://api.spotify.com/v1";
 /// Must be listed under "Redirect URIs" in the developer app's settings.
 pub const REDIRECT_URI: &str = "http://127.0.0.1:8898/login";
 /// `/search` and `/me` need no scope; `/me/tracks` needs
-/// `user-library-read`; creating and editing playlists (and removing one
+/// `user-library-read`; liking and unliking songs needs
+/// `user-library-modify`; creating and editing playlists (and removing one
 /// from the library) need the two `playlist-modify` scopes.
 const SCOPES: &[&str] = &[
     "user-library-read",
+    "user-library-modify",
     "playlist-modify-private",
     "playlist-modify-public",
 ];
@@ -215,6 +217,23 @@ impl WebApi {
         Ok(())
     }
 
+    /// Likes (`saved`) or unlikes a song (base62 id).
+    pub fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<(), SpotifyError> {
+        let uri = format!("spotify:track:{track_id}");
+        let method = if saved {
+            reqwest::Method::PUT
+        } else {
+            reqwest::Method::DELETE
+        };
+        self.runtime.block_on(self.send(
+            method,
+            &format!("{API}/me/library"),
+            &[("uris", &uri)],
+            None,
+        ))?;
+        Ok(())
+    }
+
     /// Appends tracks (base62 ids) to a playlist.
     pub fn add_tracks(&self, playlist_id: &str, track_ids: &[&str]) -> Result<(), SpotifyError> {
         self.runtime.block_on(async {
@@ -341,6 +360,10 @@ impl WebApi {
                 .bearer_auth(access);
             if let Some(body) = &body {
                 request = request.json(body);
+            } else if method == reqwest::Method::PUT || method == reqwest::Method::POST {
+                // Spotify rejects a bodiless PUT/POST without a length
+                // ("411 Length Required"), e.g. liking a song.
+                request = request.header(reqwest::header::CONTENT_LENGTH, "0");
             }
             let response = request.send().await.map_err(web_error)?;
             let status = response.status();
@@ -537,6 +560,25 @@ struct WebAlbum {
     name: String,
     #[serde(default)]
     artists: Vec<WebArtist>,
+    #[serde(default)]
+    images: Vec<WebImage>,
+    #[serde(default)]
+    release_date: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WebImage {
+    url: String,
+    #[serde(default)]
+    width: Option<u32>,
+}
+
+/// The image closest to 300 px wide (Spotify lists 640, 300 and 64).
+fn pick_image(images: &[WebImage]) -> Option<String> {
+    images
+        .iter()
+        .min_by_key(|i| i.width.unwrap_or(300).abs_diff(300))
+        .map(|i| i.url.clone())
 }
 
 fn map_artists(artists: Vec<WebArtist>) -> Vec<Artist> {
@@ -557,6 +599,13 @@ fn map_track(t: WebTrack) -> Option<Track> {
         artists: map_artists(t.artists),
         album: Album {
             id: t.album.id.unwrap_or_default().as_str().into(),
+            cover: pick_image(&t.album.images),
+            year: t
+                .album
+                .release_date
+                .as_deref()
+                .and_then(|d| d.get(..4))
+                .and_then(|y| y.parse().ok()),
             name: t.album.name,
             artists: map_artists(t.album.artists),
         },

@@ -9,6 +9,7 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod http;
 mod theme;
 mod views;
 
@@ -70,6 +71,10 @@ fn main() {
 
     gpui_platform::application().run(move |cx: &mut App| {
         cx.set_global(Theme::dark());
+        // Album covers and artist pictures are loaded from Spotify's CDN.
+        if let Some(client) = http::ImageClient::new() {
+            cx.set_http_client(client);
+        }
 
         let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
         let options = WindowOptions {

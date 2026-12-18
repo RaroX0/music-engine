@@ -14,7 +14,7 @@ use crate::theme::Theme;
 const DEBOUNCE: Duration = Duration::from_millis(350);
 
 impl RootView {
-    fn on_search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn on_search_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let mut replace = false;
         match apply_key(&mut self.query, &mut replace, event, cx) {
             TextKey::Submit => return self.run_search(cx),
@@ -22,6 +22,8 @@ impl RootView {
                 self.query.clear();
                 self.search_generation += 1;
                 self.panel = MainPanel::Playlist;
+                // Leave the box so shortcuts work again.
+                self.root_focus.focus(window, cx);
                 cx.notify();
                 return;
             }
@@ -118,8 +120,10 @@ pub(super) fn search_box(
     div()
         .id("search-box")
         .track_focus(&view.search_focus)
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            this.on_search_key(event, cx);
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            // Typing here must not trigger the player's shortcuts.
+            cx.stop_propagation();
+            this.on_search_key(event, window, cx);
         }))
         .on_click(cx.listener(|this, _, window, cx| {
             this.search_focus.focus(window, cx);
@@ -143,7 +147,6 @@ pub(super) fn results(
     theme: &Theme,
     cx: &mut Context<RootView>,
 ) -> impl IntoElement {
-    let playing_id = view.playback.current.as_ref().map(|t| t.id.clone());
     let status = if results.loading {
         "Searching…".to_string()
     } else if let Some(error) = &results.error {
@@ -160,12 +163,12 @@ pub(super) fn results(
         .enumerate()
         .map(|(i, track)| {
             let tracks = results.tracks.clone();
-            let row = track_row(i, track, playing_id.as_ref() == Some(&track.id), theme).on_click(
-                cx.listener(move |this, _, _, cx| {
+            let row = track_row(view, i, track, theme, cx).on_click(cx.listener(
+                move |this, _, _, cx| {
                     let tracks = tracks.clone();
                     this.command(cx, |api| api.play_tracks(tracks, i));
-                }),
-            );
+                },
+            ));
             song_menu_handlers(row, track.id.clone(), None, cx).child(song_menu_button(
                 i,
                 track.id.clone(),

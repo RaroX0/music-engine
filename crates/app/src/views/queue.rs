@@ -43,6 +43,8 @@ pub(super) fn render(
             .iter()
             .find(|p| &p.id == id)
             .map_or_else(|| "playlist".to_owned(), |p| p.name.clone()),
+        Some(PlaybackContext::Album(_)) => "album".to_owned(),
+        Some(PlaybackContext::Artist(_)) => "artist's popular songs".to_owned(),
         Some(PlaybackContext::Adhoc) => "your selection".to_owned(),
         None => String::new(),
     };
@@ -58,7 +60,7 @@ pub(super) fn render(
         .into_any_element(),
     );
     match &view.playback.current {
-        Some(track) => rows.push(track_row(0, track, true, theme).into_any_element()),
+        Some(track) => rows.push(track_row(view, 0, track, theme, cx).into_any_element()),
         None => rows.push(
             div()
                 .px_3()
@@ -92,7 +94,7 @@ pub(super) fn render(
                 .into_any_element(),
         );
         for (i, track) in queue.up_next.iter().enumerate() {
-            let row = track_row(1000 + i, track, false, theme)
+            let row = track_row(view, 1000 + i, track, theme, cx)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.command(cx, |api| api.skip_to_queued(i));
                 }))
@@ -125,7 +127,7 @@ pub(super) fn render(
         );
         for (n, (index, track)) in queue.upcoming.iter().enumerate() {
             let index = *index;
-            let row = track_row(10_000 + n, track, false, theme).on_click(cx.listener(
+            let row = track_row(view, 10_000 + n, track, theme, cx).on_click(cx.listener(
                 move |view, _, _, cx| {
                     view.command(cx, |api| api.skip_to_upcoming(index));
                 },
@@ -189,7 +191,7 @@ pub(super) fn render(
     } else {
         for (n, track) in queue.autoplay.iter().enumerate() {
             rows.push(
-                track_row(20_000 + n, track, false, theme)
+                track_row(view, 20_000 + n, track, theme, cx)
                     .opacity(0.7)
                     .into_any_element(),
             );
