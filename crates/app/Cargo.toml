@@ -1,13 +1,13 @@
 [package]
 name = "rusty-app"
-description = "Spotify Rusty desktop app (GPUI)."
+description = "Music Engine desktop app (GPUI)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "spotify-rusty"
+name = "music-engine"
 path = "src/main.rs"
 
 [dependencies]

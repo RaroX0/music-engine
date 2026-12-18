@@ -1,6 +1,6 @@
 [package]
 name = "rusty-services"
-description = "Business logic for Spotify Rusty, built on repository traits."
+description = "Business logic for Music Engine, built on repository traits."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,4 +1,4 @@
-# Spotify Rusty
+# Music Engine
 
 A personal Spotify client for Windows, written in Rust with [GPUI](https://github.com/zed-industries/gpui).
 Library data comes from [librespot](https://github.com/librespot-org/librespot); audio is played by Spotify Soloist (Spotify Premium required).
@@ -13,11 +13,11 @@ Spotify's official headless player. No search, Liked Songs or album art yet.
 
 1. Create a Soloist API key on [developer.spotify.com](https://developer.spotify.com/documentation/soloist) (needs Premium).
 2. Download [`soloist_release_windows_x86_64.zip`](https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip)
-   and extract it so `soloist.exe` is at `%LOCALAPPDATA%\spotify-rusty\soloist\soloist.exe`
+   and extract it so `soloist.exe` is at `%LOCALAPPDATA%\music-engine\soloist\soloist.exe`
    (or set `SOLOIST_EXE` to its path). Soloist builds expire after 90 days; download a fresh one when it stops starting.
 3. Put the key in `.env` in the repo folder (git ignores it): `SOLOIST_API_KEY=...`
 4. Start the app. The first time, open Spotify on your phone or PC, tap the devices icon and pick
-   **Spotify Rusty** once to link it. After that it connects on its own.
+   **Music Engine** once to link it. After that it connects on its own.
 
 ## One-time setup (search and Liked Songs)
 
@@ -27,7 +27,7 @@ Search and Liked Songs use the Spotify Web API through your own developer app.
    `http://127.0.0.1:8898/login` under **Redirect URIs** and tick **Web API**.
 2. Put its client ID in `.env`: `CLIENT_ID=...` (no client secret needed).
 3. The first start opens a second Spotify sign-in tab to allow it. The token is kept in
-   `%APPDATA%\spotify-rusty\web-api-token.json`, so this happens once.
+   `%APPDATA%\music-engine\web-api-token.json`, so this happens once.
 
 ## Run it
 
@@ -38,7 +38,7 @@ cargo run -p rusty-app -- --demo  # sample data, no sign-in, no audio
 ```
 
 The first run opens Spotify's sign-in page in your browser. After you log in,
-reusable credentials are cached in `%APPDATA%\spotify-rusty\credentials.json`,
+reusable credentials are cached in `%APPDATA%\music-engine\credentials.json`,
 so later runs connect without the browser. Delete that file to sign out.
 
 ## Layout

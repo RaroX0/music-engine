@@ -1,4 +1,4 @@
-//! Core models for Spotify Rusty.
+//! Core models for Music Engine.
 //!
 //! Plain data types shared by every layer. Nothing here does I/O, runs async
 //! code or knows about storage or the UI.

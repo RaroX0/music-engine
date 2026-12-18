@@ -1,4 +1,4 @@
-"""Draws the Spotify Rusty app icon: a brass gear around a rust valve wheel
+"""Draws the Music Engine app icon: a brass gear around a rust valve wheel
 with a play triangle, on a cut-corner iron plate. Writes PNG previews and a
 multi-size .ico."""
 import math, sys

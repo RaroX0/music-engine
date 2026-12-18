@@ -46,7 +46,7 @@ pub(super) fn render(theme: &Theme, window: &Window, _cx: &mut Context<RootView>
                         .text_xs()
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.brass)
-                        .child("SPOTIFY RUSTY"),
+                        .child("MUSIC ENGINE"),
                 )
                 .child(div().flex_1())
                 .child(rivet(theme))

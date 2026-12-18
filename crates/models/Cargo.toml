@@ -1,6 +1,6 @@
 [package]
 name = "rusty-models"
-description = "Core models for Spotify Rusty: plain data types with no I/O."
+description = "Core models for Music Engine: plain data types with no I/O."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
