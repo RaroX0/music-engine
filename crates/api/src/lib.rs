@@ -21,7 +21,7 @@ use rusty_services::{LibraryService, PlaybackService, Player, SilentPlayer};
 pub use rusty_services::QueueSnapshot;
 use rusty_spotify::{SoloistPlayer, SpotifyCatalog, SpotifySession, WebApi, WebState};
 
-pub use rusty_spotify::{SoloistConfig, WEB_API_REDIRECT_URI};
+pub use rusty_spotify::{SoloistConfig, SpotifyError, WEB_API_REDIRECT_URI};
 
 pub use error::{ApiError, ApiResult};
 
@@ -66,6 +66,13 @@ impl Api {
     /// Search and Liked Songs use the Spotify Web API through the user's own
     /// developer app (`web_client_id`). That sign-in runs in the background,
     /// so the library shows up without waiting for it.
+    /// Forgets the cached Spotify sign-in in `cache_dir`, so the next
+    /// [`Api::connect_spotify`] opens the browser to sign in again.
+    pub fn forget_spotify_sign_in(cache_dir: &Path) -> ApiResult<()> {
+        rusty_spotify::forget_sign_in(cache_dir)
+            .map_err(|e| rusty_spotify::SpotifyError::Setup(e.to_string()).into())
+    }
+
     pub fn connect_spotify(
         cache_dir: &Path,
         soloist: &SoloistConfig,

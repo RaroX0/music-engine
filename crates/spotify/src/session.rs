@@ -65,6 +65,15 @@ impl SpotifySession {
             Ok::<_, SpotifyError>(session)
         })?;
 
+        // Spotify sends the account type right after connecting. Only
+        // Premium accounts can stream here; stop with a clear error instead.
+        if let Some(account_type) = runtime.block_on(account_type(&session))
+            && account_type != "premium"
+        {
+            session.shutdown();
+            return Err(SpotifyError::PremiumRequired { account_type });
+        }
+
         Ok(Self {
             runtime: Arc::new(runtime),
             session,
@@ -74,6 +83,28 @@ impl SpotifySession {
     /// The signed-in Spotify username.
     pub fn username(&self) -> String {
         self.session.username()
+    }
+}
+
+/// The account type Spotify reports ("premium", "free", ...), waiting a
+/// few seconds for it to arrive. `None` if it never does.
+async fn account_type(session: &Session) -> Option<String> {
+    for _ in 0..100 {
+        if let Some(kind) = session.get_user_attribute("type") {
+            return Some(kind);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    log::warn!("Spotify didn't report the account type; assuming Premium");
+    None
+}
+
+/// Forgets the cached sign-in, so the next start asks to sign in again
+/// (to switch to another account).
+pub fn forget_sign_in(cache_dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(cache_dir.join("credentials.json")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 

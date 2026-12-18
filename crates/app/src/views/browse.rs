@@ -22,6 +22,7 @@ const POPULAR_SHOWN: usize = 10;
 impl RootView {
     /// Shows a new panel, remembering the current one for "Back".
     pub(super) fn navigate(&mut self, panel: MainPanel) {
+        self.going_back = false;
         let previous = std::mem::replace(&mut self.panel, panel);
         self.history.push(previous);
         if self.history.len() > HISTORY {
@@ -33,6 +34,7 @@ impl RootView {
     /// Returns to the previous panel, if there is one.
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
         if let Some(previous) = self.history.pop() {
+            self.going_back = true;
             self.panel = previous;
             cx.notify();
         }
@@ -40,6 +42,7 @@ impl RootView {
 
     /// Closes the current panel: back to the previous one, else home.
     pub(super) fn leave_panel(&mut self, cx: &mut Context<Self>) {
+        self.going_back = true;
         match self.history.pop() {
             Some(previous) => self.panel = previous,
             None => self.panel = MainPanel::Home,

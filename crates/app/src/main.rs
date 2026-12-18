@@ -13,7 +13,7 @@ mod http;
 mod theme;
 mod views;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, px, size,
@@ -44,9 +44,19 @@ fn backend_from_args() -> Backend {
     if std::env::args().any(|arg| arg == "--demo") {
         return Backend::Demo;
     }
-    // Secrets such as SOLOIST_API_KEY may live in a `.env` next to where the
-    // app is started. A missing file is fine.
+    if std::env::args().any(|arg| arg == "--preview-free") {
+        return Backend::PreviewFree;
+    }
+    // Secrets such as SOLOIST_API_KEY may live in a `.env` where the app is
+    // started (the repo folder) or next to the exe (a downloaded build).
+    // Missing files are fine; the first value found wins.
     let _ = dotenvy::dotenv();
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_owned))
+    {
+        let _ = dotenvy::from_path(dir.join(".env"));
+    }
 
     let config_dir = app_dir(dirs::config_dir());
     let soloist_exe = std::env::var_os("SOLOIST_EXE")

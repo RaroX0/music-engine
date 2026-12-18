@@ -1,0 +1,62 @@
+# Builds Music Engine for Windows and publishes a GitHub release when a
+# version tag is pushed:
+#
+#   git tag v0.1.0
+#   git push origin v0.1.0
+#
+# The zip holds the app, .env.example and a short how-to. No keys are built
+# in: each person puts their own in .env next to the exe.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Build from the Actions tab without publishing, to check it works.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked -p rusty-app
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { 'dev' }
+          $dir = "music-engine-$name-windows-x64"
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item target/release/music-engine.exe $dir/
+          Copy-Item .env.example $dir/
+          Copy-Item docs/DOWNLOAD.md $dir/README.md
+          Copy-Item LICENSE $dir/
+          Compress-Archive -Path $dir -DestinationPath "$dir.zip"
+          "ZIP=$dir.zip" >> $env:GITHUB_ENV
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-engine-windows
+          path: ${{ env.ZIP }}
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ZIP }}
+          generate_release_notes: true
+          body: |
+            **Windows 10/11, 64-bit.** Unzip, then double-click `music-engine.exe`.
+            Try it without any setup: run `music-engine.exe --demo`.
+            To play your own Spotify library you need Spotify Premium and a little
+            one-time setup: see the README in the zip.

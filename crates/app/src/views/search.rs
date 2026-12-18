@@ -116,9 +116,12 @@ impl RootView {
 /// The search field, shown at the top of home and of the results (large
 /// on the welcome screen). Click it and type; results appear below. Enter
 /// searches now, Esc closes the search.
+/// The search box. `large` is Home's welcome size; `wide` fills the row
+/// and shows the Ctrl F hint (Home while playing).
 pub(super) fn search_field(
     view: &RootView,
     large: bool,
+    wide: bool,
     theme: &Theme,
     window: &Window,
     cx: &mut Context<RootView>,
@@ -165,7 +168,7 @@ pub(super) fn search_field(
             cx.notify();
         }))
         .w_full()
-        .max_w(px(560.))
+        .when(!wide, |d| d.max_w(px(560.)))
         .flex()
         .items_center()
         .gap_3()
@@ -181,6 +184,20 @@ pub(super) fn search_field(
                 .text_color(theme.text_muted),
         )
         .child(text)
+        .when(wide && !focused, |d| {
+            d.child(
+                div()
+                    .flex_shrink_0()
+                    .px_1p5()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(theme.border)
+                    .font_family(super::home::MONO)
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child("Ctrl F"),
+            )
+        })
 }
 
 /// Search results in the main panel. Clicking a track plays the results
@@ -238,7 +255,7 @@ pub(super) fn results(
                 .items_center()
                 .gap_4()
                 .child(back_link(view, theme, cx))
-                .child(search_field(view, false, theme, window, cx)),
+                .child(search_field(view, false, false, theme, window, cx)),
         )
         .child(
             div()

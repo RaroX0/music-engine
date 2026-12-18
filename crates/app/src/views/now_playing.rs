@@ -15,7 +15,7 @@ use super::track_list::{artist_links, cover};
 use super::{MainPanel, RootView, Slider, foundry};
 use crate::theme::Theme;
 
-fn control(
+pub(super) fn control(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     active: bool,
@@ -110,8 +110,11 @@ fn now_playing(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> gp
     .into_any_element()
 }
 
+/// The player bar, with any notice above it. `show_bar` is false where the
+/// page carries its own controls (Home while playing); notices still show.
 pub(super) fn render(
     view: &RootView,
+    show_bar: bool,
     theme: &Theme,
     cx: &mut Context<RootView>,
 ) -> impl IntoElement {
@@ -151,7 +154,7 @@ pub(super) fn render(
             cx,
             |api| api.previous(),
         ))
-        .child(valve_button(view, theme, cx))
+        .child(valve_button("play", 44., view, theme, cx))
         .child(control(
             "next",
             glyph::NEXT,
@@ -256,7 +259,7 @@ pub(super) fn render(
                 .child("Queue")
                 .on_click(cx.listener(|view, _, _, cx| view.toggle_queue(cx))),
         )
-        .child(volume_dial(volume, view, theme, cx))
+        .child(volume_dial("volume-dial", 40., volume, view, theme, cx))
         .child(
             div()
                 .w(px(36.))
@@ -311,7 +314,7 @@ pub(super) fn render(
                     .child(text),
             )
         })
-        .child(bar)
+        .when(show_bar, |d| d.child(bar))
 }
 
 /// A brass ring around album art.
@@ -329,12 +332,19 @@ fn bezel(inner: impl IntoElement, shake: (f32, f32), theme: &Theme) -> impl Into
 }
 
 /// Play/pause on a valve wheel that spins when turned.
-fn valve_button(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+pub(super) fn valve_button(
+    id: &'static str,
+    size: f32,
+    view: &RootView,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
     let playing = view.playback.is_playing;
     div()
-        .id("play")
+        .id(id)
         .relative()
-        .size(px(44.))
+        .size(px(size))
+        .flex_shrink_0()
         .mx_1()
         .flex()
         .items_center()
@@ -350,7 +360,9 @@ fn valve_button(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> i
 }
 
 /// The volume dial: scroll over it, or drag up and down.
-fn volume_dial(
+pub(super) fn volume_dial(
+    id: &'static str,
+    size: f32,
     value: f32,
     view: &RootView,
     theme: &Theme,
@@ -409,9 +421,9 @@ fn volume_dial(
     .size_full();
 
     div()
-        .id("volume-dial")
+        .id(id)
         .relative()
-        .size(px(40.))
+        .size(px(size))
         .flex_shrink_0()
         .cursor_ns_resize()
         .child(foundry::dial(value, theme))
@@ -424,7 +436,7 @@ fn volume_dial(
 }
 
 /// Formats a position as m:ss.
-fn clock(position: Duration) -> String {
+pub(super) fn clock(position: Duration) -> String {
     let secs = position.as_secs();
     format!("{}:{:02}", secs / 60, secs % 60)
 }
@@ -463,7 +475,7 @@ impl RootView {
 /// A horizontal slider (progress or volume). Click anywhere to jump there,
 /// or drag the handle. Progress seeks on release so Soloist isn't flooded;
 /// volume changes live.
-fn slider(
+pub(super) fn slider(
     kind: Slider,
     value: f32,
     enabled: bool,

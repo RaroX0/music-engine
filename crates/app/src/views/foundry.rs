@@ -526,6 +526,78 @@ pub(super) fn valve(degrees: f32, playing: bool, theme: &Theme) -> impl IntoElem
     .size_full()
 }
 
+/// A brass gear filling its box, turned by `degrees` (the one peeking out
+/// from behind the cover on Home).
+pub(super) fn cover_gear(degrees: f32, theme: &Theme) -> impl IntoElement {
+    let body = theme.brass.opacity(0.85);
+    let hub = theme.surface;
+    canvas(
+        |_, _, _| {},
+        move |b, (), window, _| {
+            let r = f32::from(b.size.width.min(b.size.height)) / 2.;
+            gear(window, b.center(), r, 14, degrees, body, hub);
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// A brass frame with cut top-left and bottom-right corners and four
+/// rivets, for the cover on Home. Put the art on top, inset by `inset`.
+pub(super) fn brass_frame(cut: f32, theme: &Theme) -> impl IntoElement {
+    let light = theme.brass_light;
+    let mid = theme.brass;
+    let dark = theme.brass_dark;
+    let shadow = theme.iron.opacity(0.7);
+    canvas(
+        |_, _, _| {},
+        move |b, (), window, _| {
+            let (x0, y0) = (b.origin.x, b.origin.y);
+            let (x1, y1) = (x0 + b.size.width, y0 + b.size.height);
+            let c = px(cut);
+            let outline = [
+                point(x0 + c, y0),
+                point(x1, y0),
+                point(x1, y1 - c),
+                point(x1 - c, y1),
+                point(x0, y1),
+                point(x0, y0 + c),
+            ];
+            let drop: Vec<_> = outline
+                .iter()
+                .map(|p| point(p.x + px(6.), p.y + px(10.)))
+                .collect();
+            paint(window, polygon(&drop), shadow);
+            if let Ok(path) = polygon(&outline).build() {
+                window.paint_path(
+                    path,
+                    linear_gradient(
+                        135.,
+                        linear_color_stop(light, 0.),
+                        linear_color_stop(dark, 1.),
+                    ),
+                );
+            }
+            paint(window, polyline(&outline, 1.0, true), mid);
+            for p in [
+                point(x0 + c + px(6.), y0 + px(5.)),
+                point(x1 - px(5.), y0 + px(5.)),
+                point(x0 + px(5.), y1 - px(5.)),
+                point(x1 - c - px(6.), y1 - px(5.)),
+            ] {
+                dot(window, p, 3.2, dark);
+                dot(window, point(p.x - px(0.8), p.y - px(0.8)), 2.2, light);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 /// Points along an arc; angles in degrees, 0 pointing up, clockwise.
 fn arc(c: Point<Pixels>, r: f32, from: f32, to: f32, steps: usize) -> Vec<Point<Pixels>> {
     let steps = steps.max(1);
