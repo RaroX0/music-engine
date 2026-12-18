@@ -2,6 +2,7 @@
 
 mod attribution;
 mod browse;
+mod foundry;
 mod home;
 mod library;
 mod mini;
@@ -12,6 +13,7 @@ mod search;
 mod shortcuts;
 mod sidebar;
 mod status;
+mod steam;
 mod text_input;
 mod titlebar;
 mod track_list;

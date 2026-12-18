@@ -163,7 +163,7 @@ impl RootView {
                     if showing_liked
                         && let Some(id) = view.selected.as_ref().map(|s| s.playlist.id.clone())
                     {
-                        view.select_playlist(id, cx);
+                        view.open_playlist(id, cx);
                     }
                 }
                 Err(e) => {

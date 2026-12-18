@@ -115,7 +115,13 @@ fn now_playing(
             inset: false,
         }]
     };
-    let art_frame = div().rounded_lg();
+    // A brass bezel around the art; the furnace glow breathes around it.
+    let art_frame = div()
+        .rounded_xl()
+        .p(px(6.))
+        .bg(theme.iron)
+        .border_2()
+        .border_color(theme.brass.opacity(0.7));
     let art_frame = if view.playback.is_playing {
         art_frame
             .child(art)

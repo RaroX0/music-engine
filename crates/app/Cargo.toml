@@ -20,6 +20,7 @@ dirs = "6"
 dotenvy = "0.15"
 futures = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-webpki-roots"] }
+image = { version = "0.25", default-features = false }
 
 [lints]
 workspace = true

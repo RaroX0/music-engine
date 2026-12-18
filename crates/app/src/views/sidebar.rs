@@ -1,8 +1,8 @@
 //! Left column: Home, Search and the user's playlists.
 
-use gpui::{Context, FontWeight, IntoElement, div, prelude::*};
+use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
 
-use super::{MainPanel, RootView, attribution};
+use super::{MainPanel, RootView, attribution, foundry};
 use crate::theme::Theme;
 
 fn nav_row(
@@ -63,7 +63,7 @@ pub(super) fn render(
             .when(is_pinned, |row| {
                 row.child(div().text_xs().text_color(theme.accent).child("📌"))
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.select_playlist(id.clone(), cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_playlist(id.clone(), cx)))
     });
     // Built up front: the search box below needs `cx` too.
     let rows: Vec<_> = rows.collect();
@@ -76,9 +76,8 @@ pub(super) fn render(
         .flex_col()
         .gap_1()
         .p_3()
-        .bg(theme.surface)
-        .border_r_1()
-        .border_color(theme.border)
+        .relative()
+        .child(foundry::plate(theme))
         .when_some(view.account.clone(), |d, account| {
             // Attribution for the Spotify content below.
             d.child(attribution::spotify_logo()).child(
@@ -150,7 +149,48 @@ pub(super) fn render(
                 .flex()
                 .flex_col()
                 .gap_0p5()
+                .flex_1()
+                .min_h_0()
                 .overflow_y_scroll()
                 .children(rows),
+        )
+        .child(pressure_gauge(view, theme))
+}
+
+/// The boiler gauge: rises while music plays.
+fn pressure_gauge(view: &RootView, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .pt_2()
+        .border_t_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .relative()
+                .size(px(44.))
+                .flex_shrink_0()
+                .child(foundry::gauge(view.motion.needle, theme)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.brass)
+                        .child("PRESSURE"),
+                )
+                .child(div().text_xs().text_color(theme.text_muted).child(
+                    if view.playback.is_playing {
+                        "Steady, music playing"
+                    } else {
+                        "Idle"
+                    },
+                )),
         )
 }

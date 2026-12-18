@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    Context, FocusHandle, IntoElement, KeyDownEvent, MouseButton, Render, Window, WindowHandle,
-    div, prelude::*,
+    App, Context, FocusHandle, IntoElement, KeyDownEvent, MouseButton, Render, Window,
+    WindowHandle, div, prelude::*, px,
 };
 use rusty_api::{Api, ApiResult, PlaylistView, SoloistConfig};
 use rusty_models::{
@@ -16,7 +16,9 @@ use rusty_models::{
 
 use super::library::{Rename, SongMenu};
 
+use super::foundry::{self, Motion};
 use super::mini::MiniPlayer;
+use super::steam::{self, Steam};
 use super::{
     browse, home, library, now_playing, queue, search, shortcuts, sidebar, status, titlebar,
     track_list,
@@ -141,6 +143,16 @@ pub struct RootView {
     pub(super) show_shortcuts: bool,
     /// The mini player window, while open.
     pub(super) mini: Option<WindowHandle<MiniPlayer>>,
+    /// The steam that hides song and playlist changes.
+    pub(super) steam: Steam,
+    /// Gears, tremble, valve and gauge.
+    pub(super) motion: Motion,
+    /// A new song's state, shown once the steam covers the window.
+    pending_playback: Option<PlaybackState>,
+    /// A playlist to open once the steam covers the window.
+    pending_playlist: Option<PlaylistId>,
+    /// Where a volume dial drag started (pointer y) and the volume then.
+    pub(super) dial_anchor: Option<(gpui::Pixels, f32)>,
 }
 
 impl RootView {
@@ -170,11 +182,27 @@ impl RootView {
             root_focus: cx.focus_handle(),
             show_shortcuts: false,
             mini: None,
+            steam: Steam::default(),
+            motion: Motion::default(),
+            pending_playback: None,
+            pending_playlist: None,
+            dial_anchor: None,
         };
         view.root_focus.focus(window, cx);
         // The mini player closes with the main window.
         cx.on_release(|view, cx| view.close_mini_player(cx))
             .detach();
+
+        // Render the steam frames once, off the UI thread.
+        let seed = steam::seed();
+        let frames = cx
+            .background_executor()
+            .spawn(async move { steam::render_frames(seed) });
+        cx.spawn(async move |this, cx| {
+            let frames = frames.await;
+            let _ = this.update(cx, |view, _| view.steam.set_frames(frames));
+        })
+        .detach();
 
         match backend {
             Backend::Demo => view.on_connected(Ok(Api::wireframe()), cx),
@@ -202,7 +230,7 @@ impl RootView {
                     // another thread; poll the cheap snapshot to pick them up.
                     let before = view.playback.clone();
                     let account_before = view.account.clone();
-                    view.refresh_playback();
+                    view.refresh_playback(cx);
                     // The display name arrives after the Web API sign-in.
                     view.account = view.api().and_then(|api| api.account());
                     if view.playback != before || view.account != account_before {
@@ -260,11 +288,60 @@ impl RootView {
         .detach();
     }
 
-    fn refresh_playback(&mut self) {
+    fn refresh_playback(&mut self, cx: &App) {
         let Some(api) = self.api() else { return };
         match api.playback_state() {
-            Ok(state) => self.playback = state,
+            Ok(state) => self.apply_playback(state, cx.reduce_motion()),
             Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    /// Shows the new playback state, or, when the song changed, holds it
+    /// back until the steam has covered the window.
+    fn apply_playback(&mut self, state: PlaybackState, reduce_motion: bool) {
+        if self.steam.before_swap() {
+            self.pending_playback = Some(state);
+            return;
+        }
+        let old = self.playback.current.as_ref().map(|t| &t.id);
+        let new = state.current.as_ref().map(|t| &t.id);
+        if old.is_some() && old != new && self.steam.ready() && !reduce_motion {
+            self.steam.start();
+            self.pending_playback = Some(state);
+            return;
+        }
+        self.playback = state;
+    }
+
+    /// Opens a playlist behind a burst of steam.
+    pub(super) fn open_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        if self.steam.ready() && !cx.reduce_motion() {
+            self.pending_playlist = Some(id);
+            self.steam.start();
+            cx.notify();
+        } else {
+            self.select_playlist(id, cx);
+        }
+    }
+
+    /// Advances the steam and decorations; applies held-back changes once
+    /// the steam covers the window.
+    fn animate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tick = self.steam.tick();
+        if tick.swap {
+            if let Some(state) = self.pending_playback.take() {
+                self.playback = state;
+            }
+            if let Some(id) = self.pending_playlist.take() {
+                self.select_playlist(id, cx);
+            }
+        }
+        let reduce = cx.reduce_motion();
+        let playing = self.playback.is_playing;
+        let rising = self.steam.before_swap().then(|| self.steam.cover());
+        self.motion.advance(playing, rising, reduce);
+        if tick.running || (playing && !reduce) {
+            window.request_animation_frame();
         }
     }
 
@@ -319,7 +396,7 @@ impl RootView {
     ) {
         let Some(api) = self.api() else { return };
         self.error = f(api).err().map(|e| e.to_string());
-        self.refresh_playback();
+        self.refresh_playback(cx);
         cx.notify();
     }
 }
@@ -327,6 +404,7 @@ impl RootView {
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        self.animate(window, cx);
         let root = div()
             .id("root")
             .track_focus(&self.root_focus)
@@ -341,46 +419,74 @@ impl Render for RootView {
                 cx.listener(|view, _, window, cx| view.root_focus.focus(window, cx)),
             )
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(theme.background)
             .text_color(theme.text)
             .text_sm()
+            .child(foundry::backdrop(&theme, &self.motion))
             .child(titlebar::render(&theme, window, cx));
 
         match &self.phase {
             Phase::Connecting => root.child(status::connecting(&theme)),
             Phase::Failed(message) => root.child(status::failed(message, &theme)),
-            Phase::Ready(_) => root
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_h_0()
-                        .child(sidebar::render(self, &theme, cx))
-                        .child(match &self.panel {
-                            MainPanel::Home => {
-                                home::render(self, &theme, window, cx).into_any_element()
-                            }
-                            MainPanel::Playlist => {
-                                track_list::render(self, &theme, window, cx).into_any_element()
-                            }
-                            MainPanel::Search(results) => {
-                                search::results(self, results, &theme, window, cx)
-                                    .into_any_element()
-                            }
-                            MainPanel::Queue => queue::render(self, &theme, cx).into_any_element(),
-                            MainPanel::Album(page) => {
-                                browse::album(self, page, &theme, cx).into_any_element()
-                            }
-                            MainPanel::Artist(page) => {
-                                browse::artist(self, page, &theme, cx).into_any_element()
-                            }
-                        }),
-                )
-                .child(now_playing::render(self, &theme, cx))
-                .children(library::song_menu(self, &theme, cx))
-                .children(shortcuts::overlay(self, &theme, cx)),
+            Phase::Ready(_) => {
+                let (dx, dy) = self.motion.offset;
+                let main = div()
+                    .flex_1()
+                    .min_w_0()
+                    .relative()
+                    .flex()
+                    .p_1()
+                    .child(foundry::plate(&theme))
+                    .child(match &self.panel {
+                        MainPanel::Home => {
+                            home::render(self, &theme, window, cx).into_any_element()
+                        }
+                        MainPanel::Playlist => {
+                            track_list::render(self, &theme, window, cx).into_any_element()
+                        }
+                        MainPanel::Search(results) => {
+                            search::results(self, results, &theme, window, cx).into_any_element()
+                        }
+                        MainPanel::Queue => queue::render(self, &theme, cx).into_any_element(),
+                        MainPanel::Album(page) => {
+                            browse::album(self, page, &theme, cx).into_any_element()
+                        }
+                        MainPanel::Artist(page) => {
+                            browse::artist(self, page, &theme, cx).into_any_element()
+                        }
+                    });
+                // Gutters leave room for the pipes on the right and bottom.
+                let content = div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .left(px(dx))
+                    .top(px(dy))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .pt_2()
+                    .pl_2()
+                    .pr(px(18.))
+                    .pb(px(18.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .gap_2()
+                            .child(sidebar::render(self, &theme, cx))
+                            .child(main),
+                    )
+                    .child(now_playing::render(self, &theme, cx));
+                root.child(content)
+                    .children(library::song_menu(self, &theme, cx))
+                    .children(shortcuts::overlay(self, &theme, cx))
+                    .children(self.steam.overlay())
+            }
         }
     }
 }

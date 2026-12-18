@@ -14,7 +14,7 @@ use crate::theme::Theme;
 /// Title bar height.
 pub(super) const HEIGHT: f32 = 34.;
 /// The Windows 11 icon font: the same glyphs Windows draws itself.
-const ICON_FONT: &str = "Segoe Fluent Icons";
+pub(super) const ICON_FONT: &str = "Segoe Fluent Icons";
 
 pub(super) fn render(theme: &Theme, window: &Window, _cx: &mut Context<RootView>) -> AnyElement {
     let maximized = window.is_maximized();
@@ -25,9 +25,9 @@ pub(super) fn render(theme: &Theme, window: &Window, _cx: &mut Context<RootView>
         .flex_shrink_0()
         .flex()
         .items_center()
-        .bg(theme.surface)
+        .bg(theme.iron)
         .border_b_1()
-        .border_color(theme.border)
+        .border_color(theme.brass.opacity(0.3))
         .child(
             div()
                 .id("titlebar-drag")
@@ -38,14 +38,18 @@ pub(super) fn render(theme: &Theme, window: &Window, _cx: &mut Context<RootView>
                 .items_center()
                 .gap_2()
                 .pl_3()
+                .child(rivet(theme))
                 .child(div().size(px(8.)).rounded_full().bg(theme.accent))
                 .child(
                     div()
                         .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_muted)
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.brass)
                         .child("SPOTIFY RUSTY"),
-                ),
+                )
+                .child(div().flex_1())
+                .child(rivet(theme))
+                .child(div().w(px(10.))),
         )
         .child(button(
             "min",
@@ -69,6 +73,16 @@ pub(super) fn render(theme: &Theme, window: &Window, _cx: &mut Context<RootView>
             theme,
         ))
         .into_any_element()
+}
+
+/// A brass rivet head.
+fn rivet(theme: &Theme) -> impl IntoElement {
+    div()
+        .size(px(5.))
+        .rounded_full()
+        .bg(theme.brass.opacity(0.6))
+        .border_1()
+        .border_color(theme.brass.opacity(0.9))
 }
 
 fn button(
