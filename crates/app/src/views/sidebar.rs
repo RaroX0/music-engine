@@ -92,7 +92,7 @@ pub(super) fn render(
         ))
         .when_some(view.account.clone(), |d, account| {
             // Attribution for the Spotify content below.
-            d.child(attribution::spotify_logo()).child(
+            d.child(attribution::spotify_logo(view.scale)).child(
                 div()
                     .px_3()
                     .pb_2()

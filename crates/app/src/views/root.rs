@@ -163,6 +163,8 @@ pub struct RootView {
     decor_tick: bool,
     /// Whether the window is narrow (smaller sidebar, fewer buttons).
     pub(super) compact: bool,
+    /// Screen pixels per layout pixel (1.0, 1.25, 1.5, 2.0, ...).
+    pub(super) scale: f32,
     /// Where a volume dial drag started (pointer y) and the volume then.
     pub(super) dial_anchor: Option<(gpui::Pixels, f32)>,
 }
@@ -201,6 +203,7 @@ impl RootView {
             busy: 0,
             dial_anchor: None,
             compact: false,
+            scale: 1.0,
             queue: None,
             decor_tick: false,
         };
@@ -536,6 +539,7 @@ impl Render for RootView {
         let theme = cx.global::<Theme>().clone();
         self.animate(window, cx);
         self.compact = window.viewport_size().width < px(980.);
+        self.scale = window.scale_factor();
         let root = div()
             .id("root")
             .track_focus(&self.root_focus)
