@@ -360,6 +360,10 @@ impl WebApi {
                 .bearer_auth(access);
             if let Some(body) = &body {
                 request = request.json(body);
+            } else if method == reqwest::Method::PUT || method == reqwest::Method::POST {
+                // Spotify rejects a bodiless PUT/POST without a length
+                // ("411 Length Required"), e.g. liking a song.
+                request = request.header(reqwest::header::CONTENT_LENGTH, "0");
             }
             let response = request.send().await.map_err(web_error)?;
             let status = response.status();
