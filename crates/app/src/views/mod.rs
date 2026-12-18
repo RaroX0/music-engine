@@ -13,6 +13,7 @@ mod shortcuts;
 mod sidebar;
 mod status;
 mod text_input;
+mod titlebar;
 mod track_list;
 
 pub use root::{Backend, RootView};

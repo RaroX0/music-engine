@@ -18,7 +18,8 @@ use super::library::{Rename, SongMenu};
 
 use super::mini::MiniPlayer;
 use super::{
-    browse, home, library, now_playing, queue, search, shortcuts, sidebar, status, track_list,
+    browse, home, library, now_playing, queue, search, shortcuts, sidebar, status, titlebar,
+    track_list,
 };
 use crate::theme::Theme;
 
@@ -344,7 +345,8 @@ impl Render for RootView {
             .flex_col()
             .bg(theme.background)
             .text_color(theme.text)
-            .text_sm();
+            .text_sm()
+            .child(titlebar::render(&theme, window, cx));
 
         match &self.phase {
             Phase::Connecting => root.child(status::connecting(&theme)),

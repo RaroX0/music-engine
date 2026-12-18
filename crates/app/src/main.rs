@@ -81,6 +81,8 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some("Spotify Rusty".into()),
+                // We draw our own title bar (views/titlebar.rs).
+                appears_transparent: true,
                 ..Default::default()
             }),
             ..Default::default()
