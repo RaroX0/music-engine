@@ -19,9 +19,13 @@ use rusty_repositories::memory::sample_catalog;
 use rusty_services::{LibraryService, PlaybackService, Player, SilentPlayer};
 
 pub use rusty_services::QueueSnapshot;
+use rusty_spotify::{ConnectPlayer, RemoteCatalog, RemoteSignIn};
+#[cfg(feature = "desktop")]
 use rusty_spotify::{SoloistPlayer, SpotifyCatalog, SpotifySession, WebApi, WebState};
 
-pub use rusty_spotify::{SoloistConfig, WEB_API_REDIRECT_URI};
+#[cfg(feature = "desktop")]
+pub use rusty_spotify::SoloistConfig;
+pub use rusty_spotify::WEB_API_REDIRECT_URI;
 
 pub use error::{ApiError, ApiResult};
 
@@ -40,7 +44,9 @@ pub struct Api {
     library: Arc<LibraryService>,
     playback: Arc<PlaybackService>,
     account: Option<String>,
+    #[cfg(feature = "desktop")]
     catalog: Option<Arc<SpotifyCatalog>>,
+    remote: Option<Arc<RemoteCatalog>>,
 }
 
 impl Api {
@@ -58,6 +64,53 @@ impl Api {
         )
     }
 
+    /// Signs in over the Spotify Web API alone (saved sign-in, else `open_url`
+    /// is handed Spotify's sign-in page to show in a browser) and builds an
+    /// API where a Spotify Connect device, normally the Spotify app on the
+    /// same phone, plays the audio. For platforms where librespot and Soloist
+    /// don't run. Blocks until signed in, so call it off the UI thread.
+    /// `data_dir` keeps the sign-in and the pins.
+    pub fn connect_remote(
+        client_id: &str,
+        data_dir: &Path,
+        open_url: &dyn Fn(&str),
+    ) -> ApiResult<Self> {
+        let sign_in = RemoteSignIn::connect(client_id, data_dir, open_url)?;
+        let catalog = Arc::new(RemoteCatalog::new(&sign_in));
+        let player = Arc::new(ConnectPlayer::start(&sign_in)?);
+        let pins = Arc::new(FilePins::new(data_dir.join("pins.json")));
+        let mut api = Self::from_parts(
+            catalog.clone(),
+            catalog.clone(),
+            catalog.clone(),
+            pins,
+            catalog.clone(),
+            player,
+        );
+        api.account = catalog.account();
+        api.remote = Some(catalog);
+        Ok(api)
+    }
+
+    /// Whether a remote sign-in is saved in `data_dir`, so
+    /// [`Api::connect_remote`] won't need the browser.
+    pub fn has_remote_sign_in(data_dir: &Path) -> bool {
+        RemoteSignIn::has_saved(data_dir)
+    }
+
+    /// Forgets the remote sign-in saved in `data_dir` (signing out).
+    pub fn forget_remote_sign_in(data_dir: &Path) {
+        RemoteSignIn::forget(data_dir);
+    }
+
+    /// Re-reads playlists and Liked Songs from Spotify on their next use.
+    /// Only the remote API remembers them; elsewhere this does nothing.
+    pub fn refresh_library(&self) {
+        if let Some(remote) = &self.remote {
+            remote.forget_library();
+        }
+    }
+
     /// Signs in to Spotify (cached credentials, else the browser sign-in page)
     /// and builds an API backed by your real library, with Spotify Soloist
     /// playing the audio. Blocks until connected, so call it off the UI
@@ -66,6 +119,7 @@ impl Api {
     /// Search and Liked Songs use the Spotify Web API through the user's own
     /// developer app (`web_client_id`). That sign-in runs in the background,
     /// so the library shows up without waiting for it.
+    #[cfg(feature = "desktop")]
     pub fn connect_spotify(
         cache_dir: &Path,
         soloist: &SoloistConfig,
@@ -111,8 +165,11 @@ impl Api {
     /// Shows the Spotify display name once known (it needs the Web API
     /// sign-in), else the account id.
     pub fn account(&self) -> Option<String> {
-        let display_name = self.catalog.as_ref().and_then(|c| c.display_name());
-        display_name.or_else(|| self.account.clone())
+        #[cfg(feature = "desktop")]
+        if let Some(name) = self.catalog.as_ref().and_then(|c| c.display_name()) {
+            return Some(name);
+        }
+        self.account.clone()
     }
 
     /// Builds an API from explicit storage and engine implementations.
@@ -130,7 +187,9 @@ impl Api {
             library: Arc::new(LibraryService::new(tracks, playlists, saved, pins, browse)),
             playback,
             account: None,
+            #[cfg(feature = "desktop")]
             catalog: None,
+            remote: None,
         }
     }
 

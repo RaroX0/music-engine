@@ -10,9 +10,15 @@ publish.workspace = true
 rusty-models.workspace = true
 rusty-repositories.workspace = true
 rusty-services.workspace = true
-rusty-spotify.workspace = true
+rusty-spotify = { workspace = true }
 thiserror.workspace = true
 log = "0.4"
+
+[features]
+default = ["desktop"]
+# librespot sign-in and Spotify Soloist audio (the desktop app). Without it
+# only `Api::connect_remote` is available: everything over the Web API.
+desktop = ["rusty-spotify/desktop"]
 
 [lints]
 workspace = true

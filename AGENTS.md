@@ -26,6 +26,7 @@ crates/
                  Implements traits from repositories/services.
   api/           Internal API. The single entry point for every front end.
   app/           GPUI desktop app (binary). Presentation only.
+  mobile/        Makepad Android app. Presentation only.
 ```
 
 ### Dependency direction
@@ -48,6 +49,9 @@ app ──▶ api ──▶ services ──▶ repositories ──▶ models
   `api`'s public interface.
 - `app` depends on `api` and `models`. It must not import `services` or
   `repositories` directly.
+- `mobile` depends on `api` and `models`, exactly like `app`, but with `api`'s
+  default features off: the `desktop` cargo feature of `spotify` and `api`
+  holds everything that needs librespot or Soloist, and neither runs on Android.
 - Future front ends (Discord bot, CLI) depend on `api` exactly like `app` does.
 
 ### What goes where
@@ -134,6 +138,25 @@ When building with the Spotify Web API on a Personal app:
   or feed a machine learning or AI model.
 - Attribute Spotify content with the Spotify logo, as described in the Design
   Guidelines (https://developer.spotify.com/documentation/design).
+
+## Android rules
+
+- The Android app (`crates/mobile`) uses **Makepad 1.0** from crates.io. Makepad's
+  git `main` is a different, unreleased API; don't mix them.
+- No Soloist and no librespot on Android. `crates/spotify/src/remote/` signs in
+  with PKCE, reads the catalog from the Web API and plays by steering a Spotify
+  Connect device (the Spotify app on the phone) through `/me/player`. Extra
+  scopes there: `playlist-read-private`, `playlist-read-collaborative`,
+  `user-read-playback-state`, `user-modify-playback-state`.
+- Everything that scrolls is a `Feed` (portal list) or a `Drag` view: Makepad
+  1.0 sends no scroll events on Android, so its `ScrollYView` doesn't move there.
+- A tappable view must not contain a child with `cursor` set unless that child
+  is a button of its own: the child takes the tap.
+- Check UI changes with `cargo run --release -p music-engine-mobile -- --demo`
+  (it runs on a desktop too) and build the APK with
+  `crates/mobile/android/build-apk.sh`.
+- `cargo clippy` and `cargo test` for the phone side run with
+  `--workspace --exclude rusty-app` on machines that can't build GPUI.
 
 ## UI rules
 

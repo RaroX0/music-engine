@@ -47,6 +47,16 @@ pub type PlayerEventHandler = Box<dyn Fn(PlayerEvent) + Send + Sync>;
 pub trait Player: Send + Sync {
     /// Loads a track and starts playing it from the beginning.
     fn load(&self, track: &Track) -> Result<(), PlayerError>;
+    /// Loads a track like [`Player::load`], and tells the engine which
+    /// songs are planned after it. Engines that can line songs up themselves
+    /// (a remote Spotify device) use this to keep playing while the app
+    /// sleeps; the default ignores the plan.
+    fn load_with_upcoming(&self, track: &Track, _upcoming: &[Track]) -> Result<(), PlayerError> {
+        self.load(track)
+    }
+    /// Tells the engine the plan after the current song changed (the queue
+    /// was edited, shuffle or repeat toggled). The default ignores it.
+    fn plan_changed(&self, _upcoming: &[Track]) {}
     /// Resumes playback.
     fn play(&self) -> Result<(), PlayerError>;
     /// Pauses playback.

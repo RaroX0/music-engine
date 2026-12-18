@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Makepad's compiled Java refers to these by number, as cargo-makepad
+     numbered them. Pinning them keeps the launcher icon from shifting them. -->
+<resources>
+    <item type="id" name="menu_copy" />
+    <item type="id" name="menu_cut" />
+    <item type="id" name="menu_paste" />
+    <public type="menu" name="context_menu" id="0x7f020000" />
+    <public type="id" name="menu_copy" id="0x7f030000" />
+    <public type="id" name="menu_cut" id="0x7f030001" />
+    <public type="id" name="menu_paste" id="0x7f030002" />
+</resources>

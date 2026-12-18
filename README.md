@@ -82,6 +82,37 @@ The first run opens Spotify's sign-in page in your browser. After you log in,
 reusable credentials are cached in `%APPDATA%\music-engine\credentials.json`,
 so later runs connect without the browser. Delete that file to sign out.
 
+## Android
+
+`crates/mobile` is the same foundry for Android phones, written with
+[Makepad](https://github.com/makepad/makepad) 1.0 on top of the same core crates.
+
+![Android: home, up next, a playlist](docs/android.png)
+
+It has the same features as the desktop app (library, search, Liked Songs, playlist
+editing, pins, queue, shuffle, repeat, Spotify autoplay), with one difference in how
+sound is made. Spotify publishes no Soloist build for Android, so the phone app is a
+remote control: **the official Spotify app on the phone plays the audio**, and Music
+Engine steers it through the Web API. Install Spotify, sign in to the same Premium
+account and open it once so it shows up as a device. Phones usually don't let other
+apps set their volume, so the dial may only show it.
+
+Sign-in uses the same Spotify developer app as the desktop (its Client ID is typed in
+on first start; Redirect URI `http://127.0.0.1:8898/login`).
+
+```bash
+# Try it on a desktop, with sample music:
+cargo run --release -p music-engine-mobile -- --demo
+
+# Build the APK (needs cargo-makepad 1.0, built from the Makepad `1.0.0` tag):
+cargo makepad android install-toolchain
+MAKEPAD_TOOLS=<makepad>/tools/cargo_makepad crates/mobile/android/build-apk.sh
+# -> target/music-engine-apk/music-engine.apk (arm64)
+```
+
+The APK is signed with cargo-makepad's public debug key unless you pass your own
+(`KEYSTORE`, `KEY_ALIAS`, `KEYSTORE_PASS`). It is for sideloading onto your own phone.
+
 ## Layout
 
 | Crate | Role |
@@ -89,9 +120,10 @@ so later runs connect without the browser. Delete that file to sign out.
 | `crates/models` | Core models (plain data) |
 | `crates/repositories` | Raw data access traits + implementations |
 | `crates/services` | Business logic on top of repository traits |
-| `crates/spotify` | Spotify adapters: librespot sign-in + catalog, Soloist audio |
+| `crates/spotify` | Spotify adapters: librespot sign-in + catalog, Soloist audio; Web API catalog and remote playback for Android |
 | `crates/api` | Internal API used by every front end |
 | `crates/app` | GPUI desktop app (`music-engine.exe`) |
+| `crates/mobile` | Makepad Android app |
 
 Project rules for people and coding agents are in [AGENTS.md](AGENTS.md).
 

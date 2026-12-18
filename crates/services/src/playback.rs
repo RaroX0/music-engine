@@ -70,11 +70,32 @@ impl Inner {
         }
     }
 
+    /// The songs planned after the one starting now, given that the context
+    /// stands at `index`: the hand-made queue, then the rest of the context.
+    /// Empty on repeat-one, where the engine must stop and be told again.
+    fn planned_after(&self, index: usize) -> Vec<Track> {
+        if self.state.repeat == RepeatMode::One {
+            return Vec::new();
+        }
+        let mut planned: Vec<Track> = self.up_next.iter().cloned().collect();
+        let rest = self.queue.iter().skip(index + 1);
+        if self.state.repeat == RepeatMode::All {
+            planned.extend(rest.chain(self.queue.iter().take(index + 1)).cloned());
+        } else {
+            planned.extend(rest.cloned());
+        }
+        planned.truncate(PLANNED_AHEAD);
+        planned
+    }
+
     fn set_position(&mut self, position: Duration) {
         self.state.position = position;
         self.anchor = self.state.is_playing.then(Instant::now);
     }
 }
+
+/// Most planned songs handed to the engine with each song it loads.
+const PLANNED_AHEAD: usize = 100;
 
 /// Most context songs listed as coming up.
 const UPCOMING_SHOWN: usize = 50;
@@ -233,12 +254,15 @@ impl PlaybackService {
         for track in tracks.into_iter().rev() {
             inner.up_next.push_front(track);
         }
+        self.replan(&inner);
         Ok(())
     }
 
     /// Queues songs after everything already queued by hand.
     pub fn add_to_queue(&self, tracks: Vec<Track>) -> ServiceResult<()> {
-        self.lock()?.up_next.extend(tracks);
+        let mut inner = self.lock()?;
+        inner.up_next.extend(tracks);
+        self.replan(&inner);
         Ok(())
     }
 
@@ -248,12 +272,15 @@ impl PlaybackService {
         if inner.up_next.remove(index).is_none() {
             return Err(ServiceError::Invalid(format!("no queued song at {index}")));
         }
+        self.replan(&inner);
         Ok(())
     }
 
     /// Empties the hand-made queue (the context is untouched).
     pub fn clear_queue(&self) -> ServiceResult<()> {
-        self.lock()?.up_next.clear();
+        let mut inner = self.lock()?;
+        inner.up_next.clear();
+        self.replan(&inner);
         Ok(())
     }
 
@@ -441,6 +468,7 @@ impl PlaybackService {
                 .and_then(|c| inner.queue.iter().position(|t| t.id == c.id))
                 .unwrap_or(0);
         }
+        self.replan(&inner);
         Ok(())
     }
 
@@ -448,7 +476,15 @@ impl PlaybackService {
     pub fn cycle_repeat(&self) -> ServiceResult<()> {
         let mut inner = self.lock()?;
         inner.state.repeat = inner.state.repeat.cycle();
+        self.replan(&inner);
         Ok(())
+    }
+
+    /// Tells the engine the songs after the current one changed.
+    fn replan(&self, inner: &Inner) {
+        if inner.state.current.is_some() && !inner.state.autoplaying {
+            self.player.plan_changed(&inner.planned_after(inner.index));
+        }
     }
 
     fn start_at(&self, inner: &mut Inner, index: usize) -> ServiceResult<()> {
@@ -457,7 +493,8 @@ impl PlaybackService {
             .get(index)
             .cloned()
             .ok_or_else(|| ServiceError::Invalid(format!("no track at {index}")))?;
-        self.player.load(&track)?;
+        self.player
+            .load_with_upcoming(&track, &inner.planned_after(index))?;
         inner.index = index;
         inner.on_up_next = false;
         inner.state.autoplaying = false;
@@ -468,7 +505,9 @@ impl PlaybackService {
     }
 
     fn start_up_next(&self, inner: &mut Inner, track: Track) -> ServiceResult<()> {
-        self.player.load(&track)?;
+        // `track` was already popped, so the plan starts with what follows it.
+        self.player
+            .load_with_upcoming(&track, &inner.planned_after(inner.index))?;
         inner.on_up_next = true;
         inner.state.autoplaying = false;
         inner.state.current = Some(track);
@@ -537,6 +576,69 @@ mod tests {
         assert_eq!(svc.state()?.position, Duration::from_secs(100));
         svc.seek_fraction(-1.0)?;
         assert_eq!(svc.state()?.position, Duration::ZERO);
+        Ok(())
+    }
+
+    /// Records the plan handed over with each loaded song.
+    #[derive(Default)]
+    struct PlanRecorder(Mutex<Vec<(String, Vec<String>)>>);
+
+    impl crate::Player for PlanRecorder {
+        fn load(&self, _track: &Track) -> Result<(), crate::PlayerError> {
+            Ok(())
+        }
+        fn load_with_upcoming(
+            &self,
+            track: &Track,
+            upcoming: &[Track],
+        ) -> Result<(), crate::PlayerError> {
+            if let Ok(mut plans) = self.0.lock() {
+                plans.push((track.name.clone(), names(upcoming)));
+            }
+            Ok(())
+        }
+        fn play(&self) -> Result<(), crate::PlayerError> {
+            Ok(())
+        }
+        fn pause(&self) -> Result<(), crate::PlayerError> {
+            Ok(())
+        }
+        fn seek(&self, _position: Duration) -> Result<(), crate::PlayerError> {
+            Ok(())
+        }
+        fn set_volume(&self, _volume: f32) -> Result<(), crate::PlayerError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_engine_is_told_what_is_planned_next() -> ServiceResult<()> {
+        let recorder = Arc::new(PlanRecorder::default());
+        let svc = PlaybackService::new(recorder.clone());
+        svc.play_queue((0..3).map(track).collect(), 1, PlaybackContext::Adhoc)?;
+        svc.play_next(vec![track(20)])?;
+        svc.next()?; // Track 20, then the context resumes with Track 2
+        svc.cycle_repeat()?; // repeat all: the plan wraps around
+        svc.next()?;
+        let plans = recorder
+            .0
+            .lock()
+            .map_err(|_| ServiceError::StateUnavailable)?
+            .clone();
+        let plan = |name: &str, next: &[&str]| {
+            (
+                name.to_owned(),
+                next.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            plans,
+            [
+                plan("Track 1", &["Track 2"]),
+                plan("Track 20", &["Track 2"]),
+                plan("Track 2", &["Track 0", "Track 1", "Track 2"]),
+            ]
+        );
         Ok(())
     }
 
