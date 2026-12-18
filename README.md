@@ -50,13 +50,25 @@ with a link to upgrade, a way to switch accounts, and the demo.
   [Spotify Soloist](https://developer.spotify.com/documentation/soloist/concepts/overview),
   Spotify's official headless player.
 
+## Download
+
+Grab the zip from [Releases](https://github.com/RaroX0/music-engine/releases),
+unzip it, and run `music-engine.exe --demo` to look around with no setup. To play your own
+library you need Spotify Premium and the setup below; put your keys in a `.env` next to
+`music-engine.exe` (start from the included `.env.example`). The zip's README walks
+through it.
+
+To publish a new release: push a version tag (`git tag v0.2.0`, then
+`git push origin v0.2.0`). GitHub builds the app and attaches the zip
+([workflow](.github/workflows/release.yml)). No keys go into the build.
+
 ## One-time setup (audio)
 
 1. Create a Soloist API key on [developer.spotify.com](https://developer.spotify.com/documentation/soloist) (needs Premium).
 2. Download [`soloist_release_windows_x86_64.zip`](https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip)
    and extract it so `soloist.exe` is at `%LOCALAPPDATA%\music-engine\soloist\soloist.exe`
    (or set `SOLOIST_EXE` to its path). Soloist builds expire after 90 days; download a fresh one when it stops starting.
-3. Put the key in `.env` in the repo folder (git ignores it): `SOLOIST_API_KEY=...`
+3. Put the key in `.env` in the repo folder or next to the exe (git ignores it; see `.env.example`): `SOLOIST_API_KEY=...`
 4. Start the app. The first time, open Spotify on your phone or PC, tap the devices icon and pick
    **Music Engine** once to link it. After that it connects on its own.
 
