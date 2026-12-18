@@ -17,7 +17,9 @@ use rusty_models::{
 use super::library::{Rename, SongMenu};
 
 use super::mini::MiniPlayer;
-use super::{browse, library, now_playing, queue, search, shortcuts, sidebar, status, track_list};
+use super::{
+    browse, home, library, now_playing, queue, search, shortcuts, sidebar, status, track_list,
+};
 use crate::theme::Theme;
 
 /// How often the player bar refreshes its position.
@@ -76,6 +78,8 @@ pub(super) struct Page<Id, Details> {
 /// What the main panel shows.
 #[derive(Clone)]
 pub(super) enum MainPanel {
+    /// Welcome and search, or what's playing and what's next.
+    Home,
     /// A playlist (or nothing picked yet).
     Playlist,
     /// Search results.
@@ -148,7 +152,7 @@ impl RootView {
             loading: false,
             playback: PlaybackState::default(),
             error: None,
-            panel: MainPanel::Playlist,
+            panel: MainPanel::Home,
             query: String::new(),
             search_generation: 0,
             search_focus: cx.focus_handle(),
@@ -243,12 +247,8 @@ impl RootView {
                 view.loading = false;
                 match result {
                     Ok((playlists, pinned)) => {
-                        let first = playlists.first().map(|p| p.id.clone());
                         view.playlists = playlists;
                         view.pinned = pinned;
-                        if let Some(id) = first {
-                            view.select_playlist(id, cx);
-                        }
                         view.load_liked(cx);
                     }
                     Err(err) => view.error = Some(err.to_string()),
@@ -355,13 +355,17 @@ impl Render for RootView {
                         .flex()
                         .flex_1()
                         .min_h_0()
-                        .child(sidebar::render(self, &theme, window, cx))
+                        .child(sidebar::render(self, &theme, cx))
                         .child(match &self.panel {
+                            MainPanel::Home => {
+                                home::render(self, &theme, window, cx).into_any_element()
+                            }
                             MainPanel::Playlist => {
                                 track_list::render(self, &theme, window, cx).into_any_element()
                             }
                             MainPanel::Search(results) => {
-                                search::results(self, results, &theme, cx).into_any_element()
+                                search::results(self, results, &theme, window, cx)
+                                    .into_any_element()
                             }
                             MainPanel::Queue => queue::render(self, &theme, cx).into_any_element(),
                             MainPanel::Album(page) => {

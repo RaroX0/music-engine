@@ -1,14 +1,32 @@
-//! Left column: the search box and the user's playlists.
+//! Left column: Home, Search and the user's playlists.
 
-use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*};
+use gpui::{Context, FontWeight, IntoElement, div, prelude::*};
 
-use super::{MainPanel, RootView, attribution, search};
+use super::{MainPanel, RootView, attribution};
 use crate::theme::Theme;
+
+fn nav_row(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .cursor_pointer()
+        .font_weight(FontWeight::SEMIBOLD)
+        .when(active, |d| d.bg(theme.selected).text_color(theme.text))
+        .when(!active, |d| d.text_color(theme.text_muted))
+        .hover(|d| d.bg(theme.hover).text_color(theme.text))
+        .child(label)
+}
 
 pub(super) fn render(
     view: &RootView,
     theme: &Theme,
-    window: &Window,
     cx: &mut Context<RootView>,
 ) -> impl IntoElement {
     // No playlist is highlighted while search results are showing.
@@ -72,7 +90,25 @@ pub(super) fn render(
                     .child(format!("Signed in as {account}")),
             )
         })
-        .child(search::search_box(view, theme, window, cx))
+        .child(
+            nav_row(
+                "nav-home",
+                "⌂  Home",
+                matches!(view.panel, MainPanel::Home),
+                theme,
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.go_home(cx))),
+        )
+        .child(
+            nav_row(
+                "nav-search",
+                "⌕  Search",
+                matches!(view.panel, MainPanel::Search(_)),
+                theme,
+            )
+            .mb_2()
+            .on_click(cx.listener(|view, _, window, cx| view.focus_search(window, cx))),
+        )
         .child(
             div()
                 .pl_3()

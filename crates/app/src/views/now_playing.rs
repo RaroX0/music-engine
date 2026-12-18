@@ -223,14 +223,7 @@ pub(super) fn render(
                 .text_color(if queue_open { theme.accent } else { theme.text })
                 .hover(|d| d.bg(theme.hover))
                 .child("Queue")
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.panel = if matches!(view.panel, MainPanel::Queue) {
-                        MainPanel::Playlist
-                    } else {
-                        MainPanel::Queue
-                    };
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|view, _, _, cx| view.toggle_queue(cx))),
         )
         .child(div().w(px(120.)).flex().child(slider(
             Slider::Volume,

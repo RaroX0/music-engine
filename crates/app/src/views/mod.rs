@@ -2,6 +2,7 @@
 
 mod attribution;
 mod browse;
+mod home;
 mod library;
 mod mini;
 mod now_playing;

@@ -25,7 +25,10 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl + R", "Repeat: off → all → one"),
     ("Alt + Shift + B", "Like / unlike the current song"),
     ("Alt + Shift + Q", "Show / hide the queue"),
-    ("Ctrl + F  or  Ctrl + K", "Search"),
+    (
+        "Ctrl + F  or  Ctrl + K",
+        "Search (on home, just start typing)",
+    ),
     ("Ctrl + M", "Mini player"),
     ("Alt + ←  or  Backspace", "Back"),
     ("Esc", "Close menu or this list"),
@@ -58,15 +61,23 @@ impl RootView {
                     self.go_back(cx);
                 }
             }
-            "f" | "k" if ctrl => {
-                self.search_focus.focus(window, cx);
-                cx.notify();
-            }
+            "f" | "k" if ctrl => self.focus_search(window, cx),
             "m" if ctrl => self.toggle_mini_player(window, cx),
             "left" if m.alt && !m.control && !m.shift => self.go_back(cx),
             "backspace" if plain => self.go_back(cx),
             _ => {
-                if !self.player_shortcut(key, plain, ctrl, shift, alt_shift, cx) {
+                if self.player_shortcut(key, plain, ctrl, shift, alt_shift, cx) {
+                } else if matches!(self.panel, MainPanel::Home)
+                    && !m.control
+                    && !m.alt
+                    && event.keystroke.key_char.as_ref().is_some_and(|c| {
+                        c.chars().all(|ch| !ch.is_control()) && !c.trim().is_empty()
+                    })
+                {
+                    // On home, just start typing to search.
+                    self.search_focus.focus(window, cx);
+                    self.on_search_key(event, window, cx);
+                } else {
                     return;
                 }
             }
@@ -106,17 +117,29 @@ impl RootView {
                     self.toggle_like(id, cx);
                 }
             }
-            "q" if alt_shift => {
-                self.panel = if matches!(self.panel, MainPanel::Queue) {
-                    MainPanel::Playlist
-                } else {
-                    MainPanel::Queue
-                };
-                cx.notify();
-            }
+            "q" if alt_shift => self.toggle_queue(cx),
             _ => return false,
         }
         true
+    }
+
+    /// Shows the queue, or closes it if it's showing.
+    pub(super) fn toggle_queue(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.panel, MainPanel::Queue) {
+            self.leave_panel(cx);
+        } else {
+            self.navigate(MainPanel::Queue);
+        }
+        cx.notify();
+    }
+
+    /// Puts the cursor in the search box (going home if it isn't showing).
+    pub(super) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.panel, MainPanel::Home | MainPanel::Search(_)) {
+            self.navigate(MainPanel::Home);
+        }
+        self.search_focus.focus(window, cx);
+        cx.notify();
     }
 
     fn seek_by(&mut self, seconds: f32, cx: &mut Context<Self>) {

@@ -20,7 +20,7 @@ const POPULAR_SHOWN: usize = 10;
 
 impl RootView {
     /// Shows a new panel, remembering the current one for "Back".
-    fn navigate(&mut self, panel: MainPanel) {
+    pub(super) fn navigate(&mut self, panel: MainPanel) {
         let previous = std::mem::replace(&mut self.panel, panel);
         self.history.push(previous);
         if self.history.len() > HISTORY {
@@ -35,6 +35,25 @@ impl RootView {
             self.panel = previous;
             cx.notify();
         }
+    }
+
+    /// Closes the current panel: back to the previous one, else home.
+    pub(super) fn leave_panel(&mut self, cx: &mut Context<Self>) {
+        match self.history.pop() {
+            Some(previous) => self.panel = previous,
+            None => self.panel = MainPanel::Home,
+        }
+        cx.notify();
+    }
+
+    /// Shows home and ends any search.
+    pub(super) fn go_home(&mut self, cx: &mut Context<Self>) {
+        self.query.clear();
+        self.search_generation += 1;
+        self.history.clear();
+        self.panel = MainPanel::Home;
+        self.song_menu = None;
+        cx.notify();
     }
 
     /// Opens an album's page and loads it in the background.
@@ -161,7 +180,11 @@ impl RootView {
 }
 
 /// The "← Back" link above a page, when there is somewhere to go back to.
-fn back_link(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+pub(super) fn back_link(
+    view: &RootView,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
     div().h(px(20.)).when(!view.history.is_empty(), |d| {
         d.child(
             div()
