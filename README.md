@@ -13,7 +13,9 @@ Music Engine is a personal desktop client for Spotify, written in Rust with
 gauges, gears that turn while music plays, a valve wheel for a play button, and a
 wall of steam that rolls across the window to hide every song change.
 
-Not affiliated with or endorsed by Spotify. Needs Spotify Premium.
+Not affiliated with or endorsed by Spotify. Needs Spotify Premium: Spotify only lets
+Premium accounts play through apps like this one. A free account gets a screen saying so,
+with a link to upgrade, a way to switch accounts, and the demo.
 
 ![Home, with a song playing: cover, controls and the queue](docs/home.png)
 
@@ -71,6 +73,7 @@ Search and Liked Songs use the Spotify Web API through your own developer app.
 rustup update stable   # GPUI 0.3 needs Rust 1.100+
 cargo run -p rusty-app            # sign in to Spotify (Premium required)
 cargo run -p rusty-app -- --demo  # sample data, no sign-in, no audio
+cargo run -p rusty-app -- --preview-free  # the screen a non-Premium account sees
 ```
 
 For the smooth, everyday version, build it in release mode and run it from the repo folder
@@ -95,6 +98,7 @@ so later runs connect without the browser. Delete that file to sign out.
 | `crates/spotify` | Spotify adapters: librespot sign-in + catalog, Soloist audio |
 | `crates/api` | Internal API used by every front end |
 | `crates/app` | GPUI desktop app (`music-engine.exe`) |
+| `vendor/librespot-core` | librespot-core 0.8.0 patched not to quit on free accounts ([why](vendor/librespot-core/PATCHED.md)) |
 
 Project rules for people and coding agents are in [AGENTS.md](AGENTS.md).
 

@@ -92,7 +92,7 @@ fn welcome(
 }
 
 /// Serif for the song title on Home (ships with Windows).
-const SERIF: &str = "Georgia";
+pub(super) const SERIF: &str = "Georgia";
 /// Monospace for times and numbers, so they don't jiggle as they change.
 pub(super) const MONO: &str = "Consolas";
 /// Width of the queue column beside the now-playing card, at most.

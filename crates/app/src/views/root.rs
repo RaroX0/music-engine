@@ -8,7 +8,7 @@ use gpui::{
     App, Context, FocusHandle, IntoElement, KeyDownEvent, MouseButton, Render, Window,
     WindowHandle, div, prelude::*, px,
 };
-use rusty_api::{Api, ApiResult, PlaylistView, SoloistConfig};
+use rusty_api::{Api, ApiError, ApiResult, PlaylistView, SoloistConfig, SpotifyError};
 use rusty_models::{
     Album, AlbumDetails, AlbumId, ArtistDetails, ArtistId, PlaybackState, Playlist, PlaylistId,
     Track, TrackId,
@@ -36,6 +36,9 @@ const TICK: Duration = Duration::from_millis(500);
 pub enum Backend {
     /// Sample library and a silent player.
     Demo,
+    /// Shows the screen a free (non-Premium) account gets, without signing
+    /// in (`--preview-free`, for checking that screen).
+    PreviewFree,
     /// Real Spotify; credentials are cached in `cache_dir`.
     Spotify {
         /// Folder for cached credentials.
@@ -53,6 +56,9 @@ pub(super) enum Phase {
     Connecting,
     /// Sign-in failed; the message explains why.
     Failed(String),
+    /// Signed in, but the account isn't Premium (Spotify's name for the
+    /// account type, e.g. "free").
+    NeedsPremium(String),
     /// Signed in (or demo) and showing the library.
     Ready(Api),
 }
@@ -169,6 +175,8 @@ pub struct RootView {
     pub(super) artist_releases: Option<(ArtistId, Vec<(Album, &'static str)>)>,
     /// The artist whose releases are being fetched.
     artist_loading: Option<ArtistId>,
+    /// How the app connects; kept to sign in again or switch to the demo.
+    backend: Backend,
     /// Where a volume dial drag started (pointer y) and the volume then.
     pub(super) dial_anchor: Option<(gpui::Pixels, f32)>,
 }
@@ -177,6 +185,7 @@ impl RootView {
     /// Starts connecting and shows the library once ready.
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
+            backend: backend.clone(),
             phase: Phase::Connecting,
             playlists: Vec::new(),
             selected: None,
@@ -229,23 +238,7 @@ impl RootView {
         })
         .detach();
 
-        match backend {
-            Backend::Demo => view.on_connected(Ok(Api::wireframe()), cx),
-            Backend::Spotify {
-                cache_dir,
-                soloist,
-                web_client_id,
-            } => {
-                let task = cx.background_executor().spawn(async move {
-                    Api::connect_spotify(&cache_dir, &soloist, web_client_id)
-                });
-                cx.spawn(async move |this, cx| {
-                    let result = task.await;
-                    let _ = this.update(cx, |view, cx| view.on_connected(result, cx));
-                })
-                .detach();
-            }
-        }
+        view.connect(cx);
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -279,9 +272,62 @@ impl RootView {
         }
     }
 
+    /// Signs in (or loads the demo) with the current backend.
+    fn connect(&mut self, cx: &mut Context<Self>) {
+        match self.backend.clone() {
+            Backend::Demo => self.on_connected(Ok(Api::wireframe()), cx),
+            Backend::PreviewFree => self.on_connected(
+                Err(SpotifyError::PremiumRequired {
+                    account_type: "free".into(),
+                }
+                .into()),
+                cx,
+            ),
+            Backend::Spotify {
+                cache_dir,
+                soloist,
+                web_client_id,
+            } => {
+                self.phase = Phase::Connecting;
+                let task = cx.background_executor().spawn(async move {
+                    Api::connect_spotify(&cache_dir, &soloist, web_client_id)
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = task.await;
+                    let _ = this.update(cx, |view, cx| view.on_connected(result, cx));
+                })
+                .detach();
+            }
+        }
+        cx.notify();
+    }
+
+    /// From the Premium screen: forget this sign-in and sign in again.
+    pub(super) fn use_another_account(&mut self, cx: &mut Context<Self>) {
+        if let Backend::Spotify { cache_dir, .. } = &self.backend
+            && let Err(err) = Api::forget_spotify_sign_in(cache_dir)
+        {
+            self.phase = Phase::Failed(err.to_string());
+            cx.notify();
+            return;
+        }
+        self.connect(cx);
+    }
+
+    /// From the Premium screen: look around with the sample library.
+    pub(super) fn try_demo(&mut self, cx: &mut Context<Self>) {
+        self.backend = Backend::Demo;
+        self.connect(cx);
+    }
+
     fn on_connected(&mut self, result: ApiResult<Api>, cx: &mut Context<Self>) {
         let api = match result {
             Ok(api) => api,
+            Err(ApiError::Spotify(SpotifyError::PremiumRequired { account_type })) => {
+                self.phase = Phase::NeedsPremium(account_type);
+                cx.notify();
+                return;
+            }
             Err(err) => {
                 self.phase = Phase::Failed(err.to_string());
                 cx.notify();
@@ -622,6 +668,15 @@ impl Render for RootView {
         match &self.phase {
             Phase::Connecting => root.child(status::connecting(&theme)),
             Phase::Failed(message) => root.child(status::failed(message, &theme)),
+            Phase::NeedsPremium(account_type) => {
+                let account_type = account_type.clone();
+                root.child(status::needs_premium(
+                    &account_type,
+                    &theme,
+                    &self.motion,
+                    cx,
+                ))
+            }
             Phase::Ready(_) => {
                 let (dx, dy) = self.motion.offset;
                 let main = div()

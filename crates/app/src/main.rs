@@ -44,6 +44,9 @@ fn backend_from_args() -> Backend {
     if std::env::args().any(|arg| arg == "--demo") {
         return Backend::Demo;
     }
+    if std::env::args().any(|arg| arg == "--preview-free") {
+        return Backend::PreviewFree;
+    }
     // Secrets such as SOLOIST_API_KEY may live in a `.env` next to where the
     // app is started. A missing file is fine.
     let _ = dotenvy::dotenv();
