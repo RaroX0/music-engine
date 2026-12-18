@@ -5,8 +5,20 @@ use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
 use rusty_models::PlaybackContext;
 
 use super::RootView;
-use super::track_list::{track_row, track_table};
+use super::track_list::{track_row as table_row, track_table};
 use crate::theme::Theme;
+
+/// A table row plus an empty song-menu column, so queue rows line up with
+/// the table header.
+fn track_row(
+    view: &RootView,
+    i: usize,
+    track: &rusty_models::Track,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> gpui::Stateful<gpui::Div> {
+    table_row(view, i, track, theme, cx).child(div().w(px(28.)).flex_shrink_0())
+}
 
 pub(super) fn render(
     view: &RootView,

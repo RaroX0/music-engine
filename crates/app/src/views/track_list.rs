@@ -4,13 +4,18 @@ use std::sync::Arc;
 
 use gpui::{
     Context, Div, ElementId, FontWeight, IntoElement, KeyDownEvent, MouseButton, ObjectFit, Pixels,
-    SharedString, SharedUri, Stateful, Window, div, img, prelude::*, px,
+    SharedString, SharedUri, Stateful, Window, div, img, prelude::*, px, relative,
 };
 use rusty_models::{Artist, Track};
 
 use super::RootView;
 use super::library::{song_menu_button, song_menu_handlers};
 use crate::theme::Theme;
+
+/// The album column takes this share of a row, up to [`ALBUM_MAX`], so
+/// titles keep room in narrow windows.
+const ALBUM_SHARE: f32 = 0.3;
+const ALBUM_MAX: f32 = 260.;
 
 pub(super) fn render(
     view: &RootView,
@@ -94,7 +99,12 @@ pub(super) fn track_table(
         .text_color(theme.text_muted)
         .child(div().w(px(32.)).child("#"))
         .child(div().flex_1().pl(px(52.)).child("TITLE"))
-        .child(div().w(px(200.)).child("ALBUM"))
+        .child(
+            div()
+                .w(relative(ALBUM_SHARE))
+                .max_w(px(ALBUM_MAX))
+                .child("ALBUM"),
+        )
         .child(div().w(px(28.)))
         .child(div().w(px(56.)).text_right().pr_2().child("TIME"))
         .child(div().w(px(28.)));
@@ -160,6 +170,7 @@ pub(super) fn track_row(
             div()
                 .flex_1()
                 .min_w_0()
+                .pr_3()
                 .flex()
                 .flex_col()
                 .child(
@@ -173,7 +184,8 @@ pub(super) fn track_row(
         .child(
             div()
                 .id(("row-album", i))
-                .w(px(200.))
+                .w(relative(ALBUM_SHARE))
+                .max_w(px(ALBUM_MAX))
                 .flex_shrink_0()
                 .pr_2()
                 .truncate()

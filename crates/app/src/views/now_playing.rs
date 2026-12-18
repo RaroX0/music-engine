@@ -42,7 +42,7 @@ fn control(
 fn now_playing(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> gpui::AnyElement {
     let row = div()
         .w(px(300.))
-        .flex_shrink_0()
+        .min_w(px(140.))
         .flex()
         .items_center()
         .gap_3();
@@ -61,7 +61,6 @@ fn now_playing(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> gp
     ))
     .child(
         div()
-            .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
@@ -176,43 +175,48 @@ pub(super) fn render(
     let queue_open = matches!(view.panel, MainPanel::Queue);
     let volume_controls = div()
         .w(px(300.))
-        .flex_shrink_0()
+        .min_w(px(if view.compact { 150. } else { 210. }))
         .flex()
         .justify_end()
         .items_center()
         .gap_1()
-        .child(
-            div()
-                .id("shortcuts-help")
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .cursor_pointer()
-                .text_xs()
-                .hover(|d| d.bg(theme.hover))
-                .child("?")
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.show_shortcuts = !view.show_shortcuts;
-                    cx.notify();
-                })),
-        )
-        .child(
-            div()
-                .id("mini-toggle")
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .cursor_pointer()
-                .text_xs()
-                .text_color(if view.mini.is_some() {
-                    theme.accent
-                } else {
-                    theme.text
-                })
-                .hover(|d| d.bg(theme.hover))
-                .child("Mini")
-                .on_click(cx.listener(|view, _, window, cx| view.toggle_mini_player(window, cx))),
-        )
+        // Narrow windows keep only Queue, the dial and the level.
+        .when(!view.compact, |d| {
+            d.child(
+                div()
+                    .id("shortcuts-help")
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_xs()
+                    .hover(|d| d.bg(theme.hover))
+                    .child("?")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.show_shortcuts = !view.show_shortcuts;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .id("mini-toggle")
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(if view.mini.is_some() {
+                        theme.accent
+                    } else {
+                        theme.text
+                    })
+                    .hover(|d| d.bg(theme.hover))
+                    .child("Mini")
+                    .on_click(
+                        cx.listener(|view, _, window, cx| view.toggle_mini_player(window, cx)),
+                    ),
+            )
+        })
         .child(
             div()
                 .id("queue-toggle")
@@ -241,7 +245,7 @@ pub(super) fn render(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap_6()
+        .gap_4()
         .px_4()
         .relative()
         .child(foundry::plate(theme))
@@ -249,7 +253,7 @@ pub(super) fn render(
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(280.))
                 .flex()
                 .flex_col()
                 .items_center()

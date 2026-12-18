@@ -104,7 +104,19 @@ fn now_playing(
         return panel.into_any_element();
     };
     let accent = theme.accent;
-    let art = cover(track.album.cover.clone(), px(300.), theme).rounded_lg();
+    // Size the art to the room the main panel has; narrow windows stack
+    // the song above the queue instead of beside it.
+    let viewport = window.viewport_size();
+    let sidebar = if view.compact { 200. } else { 240. };
+    let panel_w = f32::from(viewport.width) - sidebar - 70.;
+    let panel_h = f32::from(viewport.height) - 200.;
+    let narrow = panel_w < 640.;
+    let art_size = if narrow {
+        112.
+    } else {
+        (panel_w * 0.36).min(panel_h - 250.).clamp(160., 340.)
+    };
+    let art = cover(track.album.cover.clone(), px(art_size), theme).rounded_lg();
     // A soft glow that breathes while music plays and rests when paused.
     let glow = move |strength: f32| {
         vec![BoxShadow {
@@ -117,6 +129,7 @@ fn now_playing(
     };
     // A brass bezel around the art; the furnace glow breathes around it.
     let art_frame = div()
+        .flex_shrink_0()
         .rounded_xl()
         .p(px(6.))
         .bg(theme.iron)
@@ -141,7 +154,8 @@ fn now_playing(
     let liked = view.liked.contains(&track.id);
     let like_id = track.id.clone();
     let song = div()
-        .w(px(300.))
+        .when(narrow, |d| d.flex_1().min_w_0())
+        .when(!narrow, |d| d.w(px(art_size + 16.)))
         .flex()
         .flex_col()
         .gap_1()
@@ -195,9 +209,8 @@ fn now_playing(
     let left = div()
         .flex_shrink_0()
         .flex()
-        .flex_col()
-        .gap_6()
-        .pt_4()
+        .when(narrow, |d| d.items_center().gap_5())
+        .when(!narrow, |d| d.flex_col().gap_6().pt_4())
         .child(art_frame)
         .child(song);
 
@@ -205,10 +218,19 @@ fn now_playing(
         .child(search_field(view, false, theme, window, cx))
         .child(
             div()
+                .id("home-now-playing")
                 .flex_1()
                 .min_h_0()
+                .overflow_y_scroll()
+                // Room inside the scroll area for the art's glow, which the
+                // scroll area would otherwise cut off with hard edges.
+                .mx(px(-24.))
+                .px_6()
+                .mt(px(-16.))
+                .pt_4()
                 .flex()
-                .gap_10()
+                .when(narrow, |d| d.flex_col().gap_6())
+                .when(!narrow, |d| d.gap_10())
                 .child(left)
                 .child(up_next(view, theme, cx)),
         )
@@ -222,6 +244,7 @@ fn up_next(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl I
             .flex()
             .items_center()
             .justify_between()
+            .gap_3()
             .pb_2()
             .child(
                 div()
@@ -232,6 +255,8 @@ fn up_next(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl I
             .child(
                 div()
                     .id("open-queue")
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
                     .text_xs()
                     .text_color(theme.text_muted)
                     .cursor_pointer()

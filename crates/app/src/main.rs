@@ -79,6 +79,8 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // Below this the player bar and track list run out of room.
+            window_min_size: Some(size(px(720.), px(500.))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Spotify Rusty".into()),
                 // We draw our own title bar (views/titlebar.rs).

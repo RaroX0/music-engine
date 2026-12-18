@@ -69,7 +69,11 @@ pub(super) fn render(
     let rows: Vec<_> = rows.collect();
 
     div()
-        .w(theme.sidebar_width)
+        .w(if view.compact {
+            px(200.)
+        } else {
+            theme.sidebar_width
+        })
         .flex_shrink_0()
         .h_full()
         .flex()

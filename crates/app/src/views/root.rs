@@ -151,6 +151,8 @@ pub struct RootView {
     pending_playback: Option<PlaybackState>,
     /// A playlist to open once the steam covers the window.
     pending_playlist: Option<PlaylistId>,
+    /// Whether the window is narrow (smaller sidebar, fewer buttons).
+    pub(super) compact: bool,
     /// Where a volume dial drag started (pointer y) and the volume then.
     pub(super) dial_anchor: Option<(gpui::Pixels, f32)>,
 }
@@ -187,6 +189,7 @@ impl RootView {
             pending_playback: None,
             pending_playlist: None,
             dial_anchor: None,
+            compact: false,
         };
         view.root_focus.focus(window, cx);
         // The mini player closes with the main window.
@@ -405,6 +408,7 @@ impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         self.animate(window, cx);
+        self.compact = window.viewport_size().width < px(980.);
         let root = div()
             .id("root")
             .track_focus(&self.root_focus)
@@ -439,6 +443,7 @@ impl Render for RootView {
                     .relative()
                     .flex()
                     .p_1()
+                    .overflow_hidden()
                     .child(foundry::plate(&theme))
                     .child(match &self.panel {
                         MainPanel::Home => {
