@@ -24,6 +24,10 @@ pub struct Theme {
     pub border: Hsla,
     /// Brass: rims, rivets, gauges and the volume dial.
     pub brass: Hsla,
+    /// Polished highlight of brass parts.
+    pub brass_light: Hsla,
+    /// Shadowed brass.
+    pub brass_dark: Hsla,
     /// Dark iron: the title bar and pipes.
     pub iron: Hsla,
     /// Lit edge of iron parts.
@@ -49,6 +53,8 @@ impl Theme {
             accent: rgb(0xc8552b).into(),
             border: rgb(0x3b2e22).into(),
             brass: rgb(0xb8924a).into(),
+            brass_light: rgb(0xecd398).into(),
+            brass_dark: rgb(0x6b4f22).into(),
             iron: rgb(0x120e0b).into(),
             iron_light: rgb(0x4a3d31).into(),
             sidebar_width: px(240.),

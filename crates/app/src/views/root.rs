@@ -10,8 +10,8 @@ use gpui::{
 };
 use rusty_api::{Api, ApiResult, PlaylistView, SoloistConfig};
 use rusty_models::{
-    AlbumDetails, AlbumId, ArtistDetails, ArtistId, PlaybackState, Playlist, PlaylistId, Track,
-    TrackId,
+    Album, AlbumDetails, AlbumId, ArtistDetails, ArtistId, PlaybackState, Playlist, PlaylistId,
+    Track, TrackId,
 };
 
 use super::library::{Rename, SongMenu};
@@ -165,6 +165,10 @@ pub struct RootView {
     pub(super) compact: bool,
     /// Screen pixels per layout pixel (1.0, 1.25, 1.5, 2.0, ...).
     pub(super) scale: f32,
+    /// The current artist's albums and singles, for "More by" on Home.
+    pub(super) artist_releases: Option<(ArtistId, Vec<(Album, &'static str)>)>,
+    /// The artist whose releases are being fetched.
+    artist_loading: Option<ArtistId>,
     /// Where a volume dial drag started (pointer y) and the volume then.
     pub(super) dial_anchor: Option<(gpui::Pixels, f32)>,
 }
@@ -202,6 +206,8 @@ impl RootView {
             pending_playlist: None,
             busy: 0,
             dial_anchor: None,
+            artist_releases: None,
+            artist_loading: None,
             compact: false,
             scale: 1.0,
             queue: None,
@@ -415,7 +421,57 @@ impl RootView {
 
     /// Advances the steam and decorations; applies held-back changes once
     /// the steam covers the window.
+    /// Fetches the current artist's releases for Home's "More by" row
+    /// when the artist changes.
+    fn load_artist_releases(&mut self, cx: &mut Context<Self>) {
+        let Some(artist) = self
+            .playback
+            .current
+            .as_ref()
+            .and_then(|t| t.artists.first())
+            .map(|a| a.id.clone())
+            .filter(|id| !id.as_str().is_empty())
+        else {
+            return;
+        };
+        let known = self.artist_releases.as_ref().map(|(id, _)| id);
+        if known == Some(&artist) || self.artist_loading.as_ref() == Some(&artist) {
+            return;
+        }
+        let Some(api) = self.api().cloned() else {
+            return;
+        };
+        self.artist_loading = Some(artist.clone());
+        let id = artist.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { api.artist(&id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                if view.artist_loading.as_ref() != Some(&artist) {
+                    return;
+                }
+                view.artist_loading = None;
+                let releases = result
+                    .map(|details| {
+                        details
+                            .albums
+                            .into_iter()
+                            .map(|a| (a, "Album"))
+                            .chain(details.singles.into_iter().map(|a| (a, "Single")))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                view.artist_releases = Some((artist, releases));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn animate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_artist_releases(cx);
         let tick = self.steam.tick();
         if tick.swap {
             if let Some(state) = self.pending_playback.take() {
@@ -620,7 +676,12 @@ impl Render for RootView {
                             .child(sidebar::render(self, &theme, cx))
                             .child(main),
                     )
-                    .child(now_playing::render(self, &theme, cx));
+                    .child(now_playing::render(
+                        self,
+                        !(matches!(self.panel, MainPanel::Home) && self.playback.current.is_some()),
+                        &theme,
+                        cx,
+                    ));
                 root.child(content)
                     .children(library::song_menu(self, &theme, cx))
                     .children(shortcuts::overlay(self, &theme, cx))

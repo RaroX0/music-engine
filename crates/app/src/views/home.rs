@@ -4,17 +4,17 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, BoxShadow, Context, FontWeight, IntoElement, Window, div, point,
-    prelude::*, px,
+    Animation, AnimationExt, Context, ElementId, FontWeight, IntoElement, SharedString, Window,
+    div, prelude::*, px,
 };
+use rusty_models::{PlaybackContext, RepeatMode};
 
+use super::foundry::{ICON_FONT, glyph};
+use super::now_playing::{clock, control, slider, valve_button, volume_dial};
 use super::search::search_field;
-use super::track_list::{artist_links, cover, track_row};
-use super::{MainPanel, RootView, foundry};
+use super::track_list::{artist_links, cover};
+use super::{MainPanel, RootView, Slider, foundry};
 use crate::theme::Theme;
-
-/// How many upcoming songs home lists.
-const UP_NEXT_SHOWN: usize = 6;
 
 pub(super) fn render(
     view: &RootView,
@@ -29,8 +29,8 @@ pub(super) fn render(
         .h_full()
         .flex()
         .flex_col()
-        .p_6()
-        .gap_6();
+        .p_5()
+        .gap_4();
     match view.playback.current.is_some() {
         true => now_playing(view, theme, window, panel, cx).into_any_element(),
         false => welcome(view, theme, window, panel, cx).into_any_element(),
@@ -75,7 +75,7 @@ fn welcome(
                         .text_color(theme.text_muted)
                         .child("Search for a song, or pick a playlist on the left."),
                 )
-                .child(search_field(view, true, theme, window, cx))
+                .child(search_field(view, true, false, theme, window, cx))
                 .child(
                     div()
                         .pt_2()
@@ -91,6 +91,19 @@ fn welcome(
         )
 }
 
+/// Serif for the song title on Home (ships with Windows).
+const SERIF: &str = "Georgia";
+/// Monospace for times and numbers, so they don't jiggle as they change.
+pub(super) const MONO: &str = "Consolas";
+/// Width of the queue column beside the now-playing card, at most.
+const QUEUE_W: f32 = 372.;
+/// Below this main-panel width the queue moves under the card.
+const SIDE_BY_SIDE: f32 = 860.;
+/// Most songs listed per queue section on Home.
+const SECTION_MAX: usize = 8;
+
+/// Home while music plays: the song on a riveted card with its own controls
+/// (the player bar is hidden here), more by the artist, and the queue.
 fn now_playing(
     view: &RootView,
     theme: &Theme,
@@ -101,198 +114,596 @@ fn now_playing(
     let Some(track) = view.playback.current.clone() else {
         return panel.into_any_element();
     };
-    let accent = theme.accent;
-    // Size the art to the room the main panel has; narrow windows stack
-    // the song above the queue instead of beside it.
+    // Lay out for the room there is.
     let viewport = window.viewport_size();
+    let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
     let sidebar = if view.compact { 200. } else { 240. };
-    let panel_w = f32::from(viewport.width) - sidebar - 70.;
-    let panel_h = f32::from(viewport.height) - 200.;
-    let narrow = panel_w < 640.;
-    let art_size = if narrow {
-        112.
+    let main_w = vw - sidebar - 82.;
+    let beside = main_w >= SIDE_BY_SIDE;
+    let queue_w = (main_w * 0.33).clamp(280., QUEUE_W);
+    let card_w = if beside {
+        main_w - queue_w - 16.
     } else {
-        (panel_w * 0.36).min(panel_h - 250.).clamp(160., 340.)
+        main_w
     };
-    let art = cover(track.album.cover.clone(), px(art_size), theme).rounded_lg();
-    // A soft glow that breathes while music plays and rests when paused.
-    let glow = move |strength: f32| {
-        vec![BoxShadow {
-            color: accent.opacity(0.15 + 0.35 * strength),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(24. + 36. * strength),
-            spread_radius: px(2. + 10. * strength),
-            inset: false,
-        }]
-    };
-    // A brass bezel around the art; the furnace glow breathes around it.
-    let (sx, sy) = view.motion.parts[foundry::part::BEZEL];
-    let art_frame = div()
-        .flex_shrink_0()
-        .relative()
-        .left(px(sx))
-        .top(px(sy))
-        .rounded_xl()
-        .p(px(6.))
-        .bg(theme.iron)
-        .border_2()
-        .border_color(theme.brass.opacity(0.7));
-    // Advanced with the other decorations (see foundry::Motion), so it
-    // needs no animation of its own.
-    let art_frame = art_frame
-        .shadow(glow(view.motion.glow))
-        .child(art)
-        .into_any_element();
+    // Cover: as big as fits beside the song details and above the controls.
+    let art = (card_w * 0.5)
+        .min(vh - 330.)
+        .min(card_w - 48. - 24. - 210.)
+        .clamp(120., 360.);
 
-    let album_id = track.album.id.clone();
-    let liked = view.liked.contains(&track.id);
-    let like_id = track.id.clone();
-    let song = div()
-        .when(narrow, |d| d.flex_1().min_w_0())
-        .when(!narrow, |d| d.w(px(art_size + 16.)))
-        .flex()
-        .flex_col()
-        .gap_1()
+    let card = div()
+        .id("home-card")
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .relative()
+        .child(foundry::plate(theme, (0., 0.)))
         .child(
             div()
+                .id("home-card-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .px_6()
+                .pt_6()
+                .pb_4()
                 .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_2xl()
-                        .font_weight(FontWeight::BOLD)
-                        .truncate()
-                        .child(track.name.clone()),
-                )
-                .child(
-                    div()
-                        .id("home-like")
-                        .cursor_pointer()
-                        .text_color(if liked {
-                            theme.accent
-                        } else {
-                            theme.text_muted
-                        })
-                        .hover(|d| d.text_color(theme.text))
-                        .child(foundry::icon(foundry::heart(liked), 16.))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.toggle_like(like_id.clone(), cx);
-                        })),
-                ),
-        )
-        .child(artist_links("home-artists", &track.artists, theme, cx).text_sm())
-        .child(
-            div()
-                .id("home-album")
-                .text_xs()
-                .truncate()
-                .text_color(theme.text_muted)
-                .cursor_pointer()
-                .hover(|d| d.text_color(theme.text).underline())
-                .child(track.album.name.clone())
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.open_album(album_id.clone(), cx);
-                })),
+                .flex_col()
+                .gap_5()
+                .child(song(view, &track, art, theme, cx))
+                .child(controls(view, card_w - 48., theme, cx))
+                .children(more_by(view, &track, card_w - 48., theme, cx))
+                .when(!beside, |d| d.child(queue_sections(view, theme, cx))),
         );
 
-    let left = div()
-        .flex_shrink_0()
-        .flex()
-        .when(narrow, |d| d.items_center().gap_5())
-        .when(!narrow, |d| d.flex_col().gap_6().pt_4())
-        .child(art_frame)
-        .child(song);
-
     panel
-        .child(search_field(view, false, theme, window, cx))
+        .child(search_field(view, false, true, theme, window, cx))
         .child(
             div()
-                .id("home-now-playing")
                 .flex_1()
                 .min_h_0()
                 .flex()
-                // Only the stacked (narrow) layout can run out of room, so
-                // only it scrolls; a scroll area would also clip the art's
-                // glow with hard edges.
-                .when(narrow, |d| d.overflow_y_scroll().flex_col().gap_6())
-                .when(!narrow, |d| d.gap_10())
-                .child(left)
-                .child(up_next(view, theme, cx)),
+                .gap_4()
+                .child(card)
+                .when(beside, |d| {
+                    d.child(
+                        div()
+                            .w(px(queue_w))
+                            .flex_shrink_0()
+                            .relative()
+                            .child(foundry::plate(theme, (0., 0.)))
+                            .child(
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .flex_col()
+                                    .pt_4()
+                                    .px_2()
+                                    .pb_3()
+                                    .child(
+                                        div()
+                                            .id("home-queue-scroll")
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_y_scroll()
+                                            .child(queue_sections(view, theme, cx)),
+                                    )
+                                    .child(full_queue_link(theme, cx)),
+                            ),
+                    )
+                }),
         )
         .into_any_element()
 }
 
-/// The next few songs: queued by hand, then the list, then autoplay.
-fn up_next(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
-    let column = div().flex_1().min_w_0().flex().flex_col().gap_1().child(
+/// Where the music is coming from, e.g. a playlist's name.
+fn context_name(view: &RootView, track: &rusty_models::Track) -> Option<String> {
+    match view.playback.context.as_ref()? {
+        PlaybackContext::Playlist(id) => view
+            .playlists
+            .iter()
+            .find(|p| &p.id == id)
+            .map(|p| p.name.clone()),
+        PlaybackContext::Album(_) => Some(track.album.name.clone()),
+        PlaybackContext::Artist(_) => track.artists.first().map(|a| a.name.clone()),
+        PlaybackContext::Adhoc => None,
+    }
+}
+
+/// A small uppercase label in brass or grey.
+fn kicker(text: impl Into<SharedString>, color: gpui::Hsla) -> gpui::Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color)
+        .child(text.into().to_uppercase())
+}
+
+/// The cover in its brass frame with a gear behind, then the song details.
+fn song(
+    view: &RootView,
+    track: &rusty_models::Track,
+    art: f32,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
+    let k = art / 300.;
+    let (sx, sy) = view.motion.parts[foundry::part::BEZEL];
+    let inset = (9. * k).max(5.);
+    let cover_box = div()
+        .relative()
+        .flex_shrink_0()
+        .size(px(art))
+        // The gear peeks out from behind the top-left corner.
+        .child(
+            div()
+                .absolute()
+                .left(px(-54. * k))
+                .top(px(-50. * k))
+                .size(px(210. * k))
+                .child(foundry::cover_gear(view.motion.gear * 0.6, theme)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(sx))
+                .top(px(sy))
+                .size_full()
+                .child(foundry::brass_frame(22. * k, theme))
+                .child(div().absolute().left(px(inset)).top(px(inset)).child(
+                    cover(track.album.cover.clone(), px(art - inset * 2.), theme).rounded_sm(),
+                )),
+        );
+
+    let kick = match context_name(view, track) {
+        Some(name) => format!("Now playing · from {name}"),
+        None => "Now playing".to_owned(),
+    };
+    let title_size = (36. * k).clamp(24., 36.);
+    let album_id = track.album.id.clone();
+    let liked = view.liked.contains(&track.id);
+    let like_id = track.id.clone();
+    let byline = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x_1()
+        .text_base()
+        .text_color(theme.text_muted)
+        .child(
+            artist_links("home-artists", &track.artists, theme, cx)
+                .text_base()
+                .text_color(theme.text),
+        )
+        .child("·")
+        .child(
+            div()
+                .id("home-album")
+                .text_color(theme.text)
+                .truncate()
+                .cursor_pointer()
+                .hover(|d| d.underline())
+                .child(track.album.name.clone())
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.open_album(album_id.clone(), cx);
+                })),
+        )
+        .when_some(track.album.year, |d, year| {
+            d.child("·").child(year.to_string())
+        });
+
+    let duration = track.duration;
+    let position = match view.drag {
+        Some((Slider::Progress, fraction)) => clock(duration.mul_f32(fraction)),
+        _ => view.playback.position_label(),
+    };
+    let progress = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(div().flex().child(slider(
+            Slider::Progress,
+            view.playback.progress(),
+            true,
+            view,
+            theme,
+            cx,
+        )))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .font_family(MONO)
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child(position)
+                .child(track.duration_label()),
+        );
+
+    let details = div()
+        .flex_1()
+        .min_w_0()
+        // At least the cover's height (progress lines up with its bottom),
+        // taller when a long title wraps.
+        .min_h(px(art))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(kicker(kick, theme.brass).line_clamp(2))
+        .child(
+            div()
+                .font_family(SERIF)
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(title_size))
+                .line_height(px(title_size * 1.12))
+                .line_clamp(3)
+                .child(track.name.clone()),
+        )
+        .child(byline)
+        .child(
+            div().flex().child(
+                div()
+                    .id("home-like")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .cursor_pointer()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if liked {
+                        theme.accent
+                    } else {
+                        theme.text_muted
+                    })
+                    .hover(|d| d.text_color(theme.text))
+                    .child(foundry::icon(foundry::heart(liked), 13.))
+                    .child(if liked { "Liked" } else { "Like" })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.toggle_like(like_id.clone(), cx);
+                    })),
+            ),
+        )
+        .child(div().flex_1())
+        .child(progress);
+
+    div().flex().gap_6().child(cover_box).child(details)
+}
+
+/// Shuffle, previous, the valve, next, repeat, mini player, and the dial.
+fn controls(
+    view: &RootView,
+    width: f32,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
+    // Narrow cards drop the "Volume" label and use smaller instruments.
+    let roomy = width >= 520.;
+    let (valve, dial) = if roomy { (64., 64.) } else { (52., 44.) };
+    let state = &view.playback;
+    let repeat = match state.repeat {
+        RepeatMode::One => "\u{E8ED}",
+        _ => "\u{E8EE}",
+    };
+    let volume = match view.drag {
+        Some((Slider::Volume, value)) => value,
+        _ => state.volume,
+    };
+    let big = |el: gpui::Stateful<gpui::Div>| el.text_size(px(17.)).px_2p5().py_1p5();
+    div()
+        .flex()
+        .items_center()
+        .when(roomy, |d| d.gap_3())
+        .when(!roomy, |d| d.gap_1())
+        .pt_4()
+        .border_t_1()
+        .border_color(theme.border)
+        .child(big(control(
+            "home-shuffle",
+            "\u{E8B1}",
+            state.shuffle,
+            false,
+            theme,
+            cx,
+            |api| api.toggle_shuffle(),
+        )))
+        .child(big(control(
+            "home-prev",
+            glyph::PREVIOUS,
+            false,
+            true,
+            theme,
+            cx,
+            |api| api.previous(),
+        )))
+        .child(valve_button("home-play", valve, view, theme, cx))
+        .child(big(control(
+            "home-next",
+            glyph::NEXT,
+            false,
+            true,
+            theme,
+            cx,
+            |api| api.next(),
+        )))
+        .child(big(control(
+            "home-repeat",
+            repeat,
+            state.repeat != RepeatMode::Off,
+            false,
+            theme,
+            cx,
+            |api| api.cycle_repeat(),
+        )))
+        .child(
+            div()
+                .id("home-mini")
+                .px_2p5()
+                .py_1p5()
+                .rounded_md()
+                .cursor_pointer()
+                .font_family(ICON_FONT)
+                .text_size(px(15.))
+                .text_color(if view.mini.is_some() {
+                    theme.accent
+                } else {
+                    theme.text
+                })
+                .hover(|d| d.bg(theme.hover))
+                .child(glyph::OPEN)
+                .on_click(cx.listener(|view, _, window, cx| view.toggle_mini_player(window, cx))),
+        )
+        .child(div().flex_1())
+        .when(roomy, |d| {
+            d.child(div().text_color(theme.text_muted).child("Volume"))
+        })
+        .child(volume_dial("home-volume", dial, volume, view, theme, cx))
+        .child(
+            div()
+                .w(px(28.))
+                .font_family(MONO)
+                .text_color(theme.text_muted)
+                .child(format!("{}", (volume * 100.0).round() as i32)),
+        )
+}
+
+/// "More by" the artist: a row of their releases (not the one playing).
+fn more_by(
+    view: &RootView,
+    track: &rusty_models::Track,
+    width: f32,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> Option<gpui::AnyElement> {
+    let artist = track.artists.first()?;
+    let (id, releases) = view.artist_releases.as_ref()?;
+    if id != &artist.id {
+        return None;
+    }
+    let count = ((width + 12.) / (100. + 12.)).floor().clamp(2., 6.) as usize;
+    let tile = ((width + 12.) / count as f32 - 12.).min(120.);
+    let tiles: Vec<_> = releases
+        .iter()
+        .filter(|(album, _)| album.id != track.album.id)
+        .take(count)
+        .enumerate()
+        .map(|(n, (album, kind))| {
+            let album_id = album.id.clone();
+            let meta = match album.year {
+                Some(year) => format!("{kind} · {year}"),
+                None => (*kind).to_owned(),
+            };
+            div()
+                .id(("home-release", n))
+                .w(px(tile))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .cursor_pointer()
+                .hover(|d| d.opacity(0.85))
+                .child(cover(album.cover.clone(), px(tile), theme))
+                .child(div().truncate().child(album.name.clone()))
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child(meta),
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.open_album(album_id.clone(), cx);
+                }))
+        })
+        .collect();
+    if tiles.is_empty() {
+        return None;
+    }
+    let artist_id = artist.id.clone();
+    Some(
         div()
             .flex()
-            .items_center()
-            .justify_between()
+            .flex_col()
             .gap_3()
-            .pb_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(theme.border)
             .child(
                 div()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Up next"),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(kicker(format!("More by {}", artist.name), theme.text_muted).truncate())
+                    .child(
+                        div()
+                            .id("home-open-artist")
+                            .flex_shrink_0()
+                            .text_color(theme.brass)
+                            .cursor_pointer()
+                            .hover(|d| d.text_color(theme.text))
+                            .child("Open artist →")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.open_artist(artist_id.clone(), cx);
+                            })),
+                    ),
             )
-            .child(
-                div()
-                    .id("open-queue")
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .cursor_pointer()
-                    .hover(|d| d.text_color(theme.text))
-                    .child("Full queue →")
-                    .on_click(cx.listener(|view, _, _, cx| view.navigate_to_queue(cx))),
-            ),
-    );
+            .child(div().flex().gap_3().children(tiles))
+            .into_any_element(),
+    )
+}
+
+/// One song in Home's queue list: number, cover, name and artist, length.
+fn queue_row(
+    id: impl Into<ElementId>,
+    n: usize,
+    track: &rusty_models::Track,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .gap_2p5()
+        .px_2p5()
+        .py_1p5()
+        .rounded_md()
+        .hover(|d| d.bg(theme.hover))
+        .child(
+            div()
+                .w(px(20.))
+                .flex_shrink_0()
+                .font_family(MONO)
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child(n.to_string()),
+        )
+        .child(cover(track.album.cover.clone(), px(36.), theme).rounded_sm())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().truncate().child(track.name.clone()))
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child(track.artist_line()),
+                ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_family(MONO)
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child(track.duration_label()),
+        )
+}
+
+/// A queue section's heading: a label and a count or note on the right.
+fn section_head(left: String, right: String, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px_2p5()
+        .pt_2()
+        .pb_1()
+        .child(kicker(left, theme.text_muted).truncate())
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_family(MONO)
+                .text_xs()
+                .text_color(theme.text_muted)
+                .child(right),
+        )
+}
+
+/// What plays next, in sections: queued by hand, the rest of the list, and
+/// Spotify's autoplay picks.
+fn queue_sections(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+    let column = div().flex().flex_col().gap_1();
     let Some(Ok(queue)) = &view.queue else {
         return column;
     };
-
-    let mut rows = Vec::new();
-    for (i, track) in queue.up_next.iter().enumerate() {
-        rows.push(
-            track_row(view, 1000 + i, track, theme, cx)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.change_track(cx, move |api| api.skip_to_queued(i));
-                }))
-                .into_any_element(),
-        );
+    let mut column = column;
+    let mut n = 1;
+    if !queue.up_next.is_empty() {
+        column = column.child(section_head(
+            "Your queue".into(),
+            queue.up_next.len().to_string(),
+            theme,
+        ));
+        for (i, track) in queue.up_next.iter().take(SECTION_MAX).enumerate() {
+            column = column.child(
+                queue_row(("home-q", i), n, track, theme)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.change_track(cx, move |api| api.skip_to_queued(i));
+                    })),
+            );
+            n += 1;
+        }
     }
-    for (n, (index, track)) in queue.upcoming.iter().enumerate() {
-        let index = *index;
-        rows.push(
-            track_row(view, 10_000 + n, track, theme, cx)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.change_track(cx, move |api| api.skip_to_upcoming(index));
-                }))
-                .into_any_element(),
-        );
+    if !queue.upcoming.is_empty() {
+        let from = view
+            .playback
+            .current
+            .as_ref()
+            .and_then(|t| context_name(view, t));
+        let head = match from {
+            Some(name) => format!("Next from {name}"),
+            None => "Next up".to_owned(),
+        };
+        column = column.child(section_head(head, queue.upcoming.len().to_string(), theme));
+        for (row, (index, track)) in queue.upcoming.iter().take(SECTION_MAX).enumerate() {
+            let index = *index;
+            column = column.child(
+                queue_row(("home-up", row), n, track, theme)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.change_track(cx, move |api| api.skip_to_upcoming(index));
+                    })),
+            );
+            n += 1;
+        }
     }
-    for (n, track) in queue.autoplay.iter().enumerate() {
-        rows.push(
-            track_row(view, 20_000 + n, track, theme, cx)
-                .opacity(0.7)
-                .into_any_element(),
-        );
+    if !queue.autoplay.is_empty() {
+        column = column.child(section_head(
+            "Autoplay".into(),
+            "Spotify picks".into(),
+            theme,
+        ));
+        for (row, track) in queue.autoplay.iter().take(SECTION_MAX).enumerate() {
+            column = column.child(queue_row(("home-auto", row), n, track, theme).opacity(0.75));
+            n += 1;
+        }
     }
-    let empty = rows.is_empty();
-    rows.truncate(UP_NEXT_SHOWN);
-    column.children(rows).when(empty, |d| {
-        d.child(
+    if n == 1 {
+        column = column.child(
             div()
+                .px_2p5()
+                .py_2()
                 .text_color(theme.text_muted)
                 .child("Nothing lined up. Spotify's autoplay picks up when the song ends."),
-        )
-    })
+        );
+    }
+    column
+}
+
+fn full_queue_link(theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+    div().flex().justify_end().px_2p5().pt_2().child(
+        div()
+            .id("open-queue")
+            .text_color(theme.brass)
+            .cursor_pointer()
+            .hover(|d| d.text_color(theme.text))
+            .child("Full queue →")
+            .on_click(cx.listener(|view, _, _, cx| view.navigate_to_queue(cx))),
+    )
 }
 
 impl RootView {
