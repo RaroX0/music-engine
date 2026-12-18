@@ -20,13 +20,17 @@ use super::foundry::{self, Motion};
 use super::mini::MiniPlayer;
 use super::steam::{self, Steam};
 use super::{
-    browse, home, library, now_playing, queue, search, shortcuts, sidebar, status, titlebar,
+    belt, browse, home, library, now_playing, queue, search, shortcuts, sidebar, status, titlebar,
     track_list,
 };
 use crate::theme::Theme;
 
 /// How often the decorations redraw while music plays.
 const DECOR_FRAME: Duration = Duration::from_millis(33);
+
+/// Longest the belt runs empty waiting for a playlist's songs, in seconds;
+/// after that the page rides in and the songs fill in.
+const PLAYLIST_WAIT: f32 = 1.5;
 
 /// How often the player bar refreshes its position.
 const TICK: Duration = Duration::from_millis(500);
@@ -167,6 +171,10 @@ pub struct RootView {
     pub(super) queue: Option<rusty_api::ApiResult<rusty_api::QueueSnapshot>>,
     /// Whether a decoration frame is already scheduled.
     decor_tick: bool,
+    /// Carries a new page into the main plate.
+    belt: belt::Belt,
+    /// The last page change was "Back": the belt runs downwards.
+    pub(super) going_back: bool,
     /// Whether the window is narrow (smaller sidebar, fewer buttons).
     pub(super) compact: bool,
     /// Screen pixels per layout pixel (1.0, 1.25, 1.5, 2.0, ...).
@@ -221,6 +229,8 @@ impl RootView {
             scale: 1.0,
             queue: None,
             decor_tick: false,
+            belt: belt::Belt::default(),
+            going_back: false,
         };
         view.root_focus.focus(window, cx);
         // The mini player closes with the main window.
@@ -395,19 +405,18 @@ impl RootView {
 
     /// Opens a playlist behind a burst of steam.
     ///
-    /// The steam rises at once while the playlist loads behind it; it holds
-    /// (still billowing) until the songs are in, then clears onto the whole
-    /// page instead of an empty one filling in.
+    /// The current page rides off on the belt at once and the belt runs
+    /// empty while the playlist loads; the whole page then rides in, instead
+    /// of an empty one filling in.
     pub(super) fn open_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
         let Some(api) = self.api().cloned() else {
             return;
         };
-        if !self.steam.ready() || cx.reduce_motion() {
+        if cx.reduce_motion() {
             self.select_playlist(id, cx);
             return;
         }
-        self.steam.start();
-        self.steam.wait();
+        self.belt.leave(false, false);
         self.pending_playlist = Some((id.clone(), None));
         let task = cx
             .background_executor()
@@ -422,7 +431,6 @@ impl RootView {
                     };
                     if same {
                         *loaded = Some(result);
-                        view.steam.done_waiting();
                     }
                 }
                 cx.notify();
@@ -519,17 +527,33 @@ impl RootView {
     fn animate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.load_artist_releases(cx);
         let tick = self.steam.tick();
-        if tick.swap {
-            if let Some(state) = self.pending_playback.take() {
-                self.playback = state;
-            }
+        if tick.swap
+            && let Some(state) = self.pending_playback.take()
+        {
+            self.playback = state;
+        }
+        // Went somewhere else while a playlist was loading: forget it.
+        if self.pending_playlist.is_some() && !self.belt.leaving() {
+            self.pending_playlist = None;
+        }
+        // A playlist loading behind the belt: bring it in once it's loaded
+        // (or, after a while, bring in its header and let the songs fill in).
+        if let Some((_, loaded)) = &self.pending_playlist
+            && let Some(empty) = self.belt.empty_for()
+            && (loaded.is_some() || empty > PLAYLIST_WAIT)
+        {
             self.show_pending_playlist(cx);
+            self.belt.arrive(self.playback.is_playing);
         }
         let reduce = cx.reduce_motion();
         let playing = self.playback.is_playing;
         let rising = self.steam.before_swap().then(|| self.steam.cover());
         self.motion.advance(playing, rising, self.busy > 0, reduce);
-        if tick.running || (self.motion.valve_spinning() && !reduce) {
+        let page = self.panel_key();
+        self.belt.show(page, self.going_back, playing, reduce);
+        // "Back" only steers the change it caused.
+        self.going_back = false;
+        if tick.running || self.belt.moving() || (self.motion.valve_spinning() && !reduce) {
             // Steam and the turning valve play at full frame rate.
             window.request_animation_frame();
         } else if playing && !reduce && !self.decor_tick {
@@ -544,6 +568,22 @@ impl RootView {
                 });
             })
             .detach();
+        }
+    }
+
+    /// Which page the main plate shows; a change starts the belt. Typing a
+    /// new search stays on the same page.
+    fn panel_key(&self) -> String {
+        match &self.panel {
+            MainPanel::Home => "home".into(),
+            MainPanel::Playlist => format!(
+                "playlist {:?}",
+                self.selected.as_ref().map(|view| &view.playlist.id)
+            ),
+            MainPanel::Search(_) => "search".into(),
+            MainPanel::Queue => "queue".into(),
+            MainPanel::Album(page) => format!("album {:?}", page.id),
+            MainPanel::Artist(page) => format!("artist {:?}", page.id),
         }
     }
 
@@ -679,6 +719,7 @@ impl Render for RootView {
             }
             Phase::Ready(_) => {
                 let (dx, dy) = self.motion.offset;
+                let ride = self.belt.frame();
                 let main = div()
                     .flex_1()
                     .min_w_0()
@@ -690,24 +731,39 @@ impl Render for RootView {
                         &theme,
                         self.motion.parts[foundry::part::MAIN],
                     ))
-                    .child(match &self.panel {
-                        MainPanel::Home => {
-                            home::render(self, &theme, window, cx).into_any_element()
-                        }
-                        MainPanel::Playlist => {
-                            track_list::render(self, &theme, window, cx).into_any_element()
-                        }
-                        MainPanel::Search(results) => {
-                            search::results(self, results, &theme, window, cx).into_any_element()
-                        }
-                        MainPanel::Queue => queue::render(self, &theme, cx).into_any_element(),
-                        MainPanel::Album(page) => {
-                            browse::album(self, page, &theme, cx).into_any_element()
-                        }
-                        MainPanel::Artist(page) => {
-                            browse::artist(self, page, &theme, cx).into_any_element()
-                        }
-                    });
+                    .child(belt::treads(ride, &theme))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .flex()
+                            .relative()
+                            .left(px(ride.dx))
+                            .top(px(ride.dy))
+                            .opacity(ride.opacity)
+                            .child(match &self.panel {
+                                MainPanel::Home => {
+                                    home::render(self, &theme, window, cx).into_any_element()
+                                }
+                                MainPanel::Playlist => {
+                                    track_list::render(self, &theme, window, cx).into_any_element()
+                                }
+                                MainPanel::Search(results) => {
+                                    search::results(self, results, &theme, window, cx)
+                                        .into_any_element()
+                                }
+                                MainPanel::Queue => {
+                                    queue::render(self, &theme, cx).into_any_element()
+                                }
+                                MainPanel::Album(page) => {
+                                    browse::album(self, page, &theme, cx).into_any_element()
+                                }
+                                MainPanel::Artist(page) => {
+                                    browse::artist(self, page, &theme, cx).into_any_element()
+                                }
+                            }),
+                    );
                 // Gutters leave room for the pipes on the right and bottom.
                 let content = div()
                     .flex_1()

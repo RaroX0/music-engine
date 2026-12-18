@@ -37,8 +37,11 @@ with a link to upgrade, a way to switch accounts, and the demo.
   dial (drag or scroll); a mini player.
 - **Keyboard shortcuts** for nearly everything (F1 lists them).
 - **The Foundry look:**
-  - Steam covers the window while the next song or playlist loads, so the
-    switch is never seen. The beat is simulated at 112 bpm; no audio is analysed.
+  - Steam covers the window while the next song loads, so the switch is
+    never seen. The beat is simulated at 112 bpm; no audio is analysed.
+  - Pages ride in on a shaky, steam-driven conveyor belt that lurches with
+    each piston stroke. A playlist's old page rides off at once and the belt
+    runs empty while the songs load.
   - The machine trembles while music plays.
   - A pressure gauge shows what's happening.
   - It resizes cleanly down to 720 × 500.
