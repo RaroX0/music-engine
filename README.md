@@ -142,3 +142,9 @@ They work whenever you're not typing in the search box.
   [librespot](https://github.com/librespot-org/librespot) and Spotify Soloist.
 - Icons: Segoe Fluent Icons, which ship with Windows.
 - Vibecoded with [Claude Code](https://claude.com/claude-code).
+
+## License
+
+[MIT](LICENSE). `vendor/librespot-core` is librespot's own code, also MIT, by the
+librespot contributors. Spotify, Soloist and the Spotify logo belong to Spotify and
+aren't covered by this license.

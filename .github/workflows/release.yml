@@ -40,6 +40,7 @@ jobs:
           Copy-Item target/release/music-engine.exe $dir/
           Copy-Item .env.example $dir/
           Copy-Item docs/DOWNLOAD.md $dir/README.md
+          Copy-Item LICENSE $dir/
           Compress-Archive -Path $dir -DestinationPath "$dir.zip"
           "ZIP=$dir.zip" >> $env:GITHUB_ENV
 
