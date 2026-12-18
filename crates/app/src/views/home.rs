@@ -126,8 +126,12 @@ fn now_playing(
         }]
     };
     // A brass bezel around the art; the furnace glow breathes around it.
+    let (sx, sy) = view.motion.parts[foundry::part::BEZEL];
     let art_frame = div()
         .flex_shrink_0()
+        .relative()
+        .left(px(sx))
+        .top(px(sy))
         .rounded_xl()
         .p(px(6.))
         .bg(theme.iron)

@@ -469,7 +469,10 @@ impl Render for RootView {
                     .flex()
                     .p_1()
                     .overflow_hidden()
-                    .child(foundry::plate(&theme))
+                    .child(foundry::plate(
+                        &theme,
+                        self.motion.parts[foundry::part::MAIN],
+                    ))
                     .child(match &self.panel {
                         MainPanel::Home => {
                             home::render(self, &theme, window, cx).into_any_element()

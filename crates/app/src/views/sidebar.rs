@@ -86,7 +86,10 @@ pub(super) fn render(
         .gap_1()
         .p_3()
         .relative()
-        .child(foundry::plate(theme))
+        .child(foundry::plate(
+            theme,
+            view.motion.parts[foundry::part::SIDEBAR],
+        ))
         .when_some(view.account.clone(), |d, account| {
             // Attribution for the Spotify content below.
             d.child(attribution::spotify_logo()).child(

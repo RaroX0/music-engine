@@ -48,7 +48,11 @@ fn now_playing(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> gp
         .gap_3();
     let Some(track) = view.playback.current.clone() else {
         return row
-            .child(bezel(cover(None, px(56.), theme), theme))
+            .child(bezel(
+                cover(None, px(56.), theme),
+                view.motion.parts[foundry::part::BEZEL],
+                theme,
+            ))
             .child(div().text_color(theme.text_muted).child("Nothing playing"))
             .into_any_element();
     };
@@ -57,6 +61,7 @@ fn now_playing(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> gp
     let like_id = track.id.clone();
     row.child(bezel(
         cover(track.album.cover.clone(), px(56.), theme),
+        view.motion.parts[foundry::part::BEZEL],
         theme,
     ))
     .child(
@@ -247,7 +252,10 @@ pub(super) fn render(
         .gap_4()
         .px_4()
         .relative()
-        .child(foundry::plate(theme))
+        .child(foundry::plate(
+            theme,
+            view.motion.parts[foundry::part::PLAYER],
+        ))
         .child(now)
         .child(
             div()
@@ -285,8 +293,11 @@ pub(super) fn render(
 }
 
 /// A brass ring around album art.
-fn bezel(inner: impl IntoElement, theme: &Theme) -> impl IntoElement {
+fn bezel(inner: impl IntoElement, shake: (f32, f32), theme: &Theme) -> impl IntoElement {
     div()
+        .relative()
+        .left(px(shake.0))
+        .top(px(shake.1))
         .p(px(3.))
         .rounded_lg()
         .bg(theme.iron)

@@ -64,6 +64,17 @@ const BPM: f32 = 112.0;
 /// One breath of the cover glow on Home, in seconds.
 const GLOW_PERIOD: f32 = 1.6;
 
+/// Parts that tremble on their own: see the `part` module.
+const PARTS: usize = 4;
+
+/// Which tremble in [`Motion::parts`] each part uses.
+pub(super) mod part {
+    pub(in crate::views) const SIDEBAR: usize = 0;
+    pub(in crate::views) const MAIN: usize = 1;
+    pub(in crate::views) const PLAYER: usize = 2;
+    pub(in crate::views) const BEZEL: usize = 3;
+}
+
 /// Decoration motion, advanced once per drawn frame.
 pub(super) struct Motion {
     epoch: Instant,
@@ -78,6 +89,8 @@ pub(super) struct Motion {
     shake: f32,
     /// This frame's tremble of the pipes and gears, in pixels.
     pub(super) jitter: (f32, f32),
+    /// This frame's tremble of each plate and the cover bezel, in pixels.
+    pub(super) parts: [(f32, f32); PARTS],
     /// This frame's shake of the content, in pixels.
     pub(super) offset: (f32, f32),
     /// Gauge reading, 0 to 1.
@@ -97,6 +110,7 @@ impl Default for Motion {
             spin: 0.0,
             shake: 0.0,
             jitter: (0.0, 0.0),
+            parts: [(0.0, 0.0); PARTS],
             offset: (0.0, 0.0),
             needle: 0.0,
             glow: 0.2,
@@ -141,9 +155,15 @@ impl Motion {
         let amp = if reduce {
             0.0
         } else {
-            (0.12 + pressure) * (0.5 + 0.7 * beat)
+            // The prototype's tremble: about 0.5 to 1.4 px while playing.
+            (0.3 + 2.4 * pressure) * (0.45 + 0.9 * beat)
         };
         self.jitter = (self.random() * amp, self.random() * amp);
+        // Each plate and the cover bezel rattle on their own (text inside
+        // them stays still; only the iron moves).
+        for part in 0..PARTS {
+            self.parts[part] = (self.random() * amp * 0.6, self.random() * amp * 0.6);
+        }
 
         if let Some(cover) = steam_rising {
             self.shake = self.shake.max(1.6 * cover);
@@ -255,13 +275,17 @@ fn plate_points(b: Bounds<Pixels>) -> Vec<Point<Pixels>> {
 }
 
 /// A riveted iron plate behind a panel. Put it first in a `relative()` div.
-pub(super) fn plate(theme: &Theme) -> impl IntoElement {
+pub(super) fn plate(theme: &Theme, shake: (f32, f32)) -> impl IntoElement {
     let body = theme.surface.opacity(0.9);
     let edge = theme.brass.opacity(0.28);
     let rivet = theme.brass.opacity(0.5);
     canvas(
         |_, _, _| {},
         move |b, (), window, _| {
+            let b = Bounds::new(
+                point(b.origin.x + px(shake.0), b.origin.y + px(shake.1)),
+                b.size,
+            );
             let points = plate_points(b);
             paint(window, polygon(&points), body);
             paint(window, polyline(&points, 1.0, true), edge);
