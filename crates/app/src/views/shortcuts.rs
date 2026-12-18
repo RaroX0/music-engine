@@ -97,7 +97,10 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> bool {
         match key {
-            "space" if plain => self.command(cx, |api| api.toggle_play()),
+            "space" if plain => {
+                self.motion.kick_valve();
+                self.command_in_background(cx, |api| api.toggle_play());
+            }
             "right" if ctrl => self.command(cx, |api| api.next()),
             "left" if ctrl => self.command(cx, |api| api.previous()),
             "right" if shift => self.seek_by(SEEK_STEP.as_secs_f32(), cx),

@@ -323,7 +323,7 @@ fn valve_button(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> i
         .child(foundry::valve(view.motion.valve, playing, theme))
         .on_click(cx.listener(|view, _, _, cx| {
             view.motion.kick_valve();
-            view.command(cx, |api| api.toggle_play());
+            view.command_in_background(cx, |api| api.toggle_play());
         }))
 }
 

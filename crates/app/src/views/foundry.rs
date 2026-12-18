@@ -127,6 +127,11 @@ impl Motion {
         (self.seed as f32 / u32::MAX as f32) * 2.0 - 1.0
     }
 
+    /// Whether the valve wheel is still turning from a press.
+    pub(super) fn valve_spinning(&self) -> bool {
+        self.spin > 2.0
+    }
+
     /// Spins the valve wheel (on play or pause).
     pub(super) fn kick_valve(&mut self) {
         self.spin = 900.0;

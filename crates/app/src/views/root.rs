@@ -355,8 +355,8 @@ impl RootView {
         let playing = self.playback.is_playing;
         let rising = self.steam.before_swap().then(|| self.steam.cover());
         self.motion.advance(playing, rising, reduce);
-        if tick.running {
-            // Steam plays at full frame rate.
+        if tick.running || (self.motion.valve_spinning() && !reduce) {
+            // Steam and the turning valve play at full frame rate.
             window.request_animation_frame();
         } else if playing && !reduce && !self.decor_tick {
             // Gears, tremble, gauge and glow are slow: 30 frames a second
@@ -414,6 +414,29 @@ impl RootView {
             });
         })
         .detach();
+    }
+
+    /// Runs a playback command off the UI thread (starting playback can
+    /// take a moment), then refreshes the player bar.
+    pub(super) fn command_in_background(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&Api) -> ApiResult<()> + Send + 'static,
+    ) {
+        let Some(api) = self.api().cloned() else {
+            return;
+        };
+        let task = cx.background_executor().spawn(async move { f(&api) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.error = result.err().map(|e| e.to_string());
+                view.refresh_playback(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Runs a playback command, then refreshes the player bar.
