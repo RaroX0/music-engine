@@ -5,8 +5,20 @@ use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
 use rusty_models::PlaybackContext;
 
 use super::RootView;
-use super::track_list::{track_row, track_table};
+use super::track_list::{track_row as table_row, track_table};
 use crate::theme::Theme;
+
+/// A table row plus an empty song-menu column, so queue rows line up with
+/// the table header.
+fn track_row(
+    view: &RootView,
+    i: usize,
+    track: &rusty_models::Track,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> gpui::Stateful<gpui::Div> {
+    table_row(view, i, track, theme, cx).child(div().w(px(28.)).flex_shrink_0())
+}
 
 pub(super) fn render(
     view: &RootView,
@@ -21,12 +33,10 @@ pub(super) fn render(
         .flex_col()
         .p_6()
         .gap_4();
-    let Some(api) = view.api() else {
-        return panel;
-    };
-    let queue = match api.queue() {
-        Ok(queue) => queue,
-        Err(e) => return panel.child(div().text_color(theme.accent).child(e.to_string())),
+    let queue = match &view.queue {
+        Some(Ok(queue)) => queue,
+        Some(Err(e)) => return panel.child(div().text_color(theme.accent).child(e.to_string())),
+        None => return panel,
     };
 
     let heading = |text: String| {
@@ -96,7 +106,7 @@ pub(super) fn render(
         for (i, track) in queue.up_next.iter().enumerate() {
             let row = track_row(view, 1000 + i, track, theme, cx)
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    view.command(cx, |api| api.skip_to_queued(i));
+                    view.change_track(cx, move |api| api.skip_to_queued(i));
                 }))
                 .child(
                     div()
@@ -129,7 +139,7 @@ pub(super) fn render(
             let index = *index;
             let row = track_row(view, 10_000 + n, track, theme, cx).on_click(cx.listener(
                 move |view, _, _, cx| {
-                    view.command(cx, |api| api.skip_to_upcoming(index));
+                    view.change_track(cx, move |api| api.skip_to_upcoming(index));
                 },
             ));
             rows.push(row.into_any_element());

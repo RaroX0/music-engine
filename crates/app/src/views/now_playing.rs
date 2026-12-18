@@ -4,23 +4,25 @@ use std::time::Duration;
 
 use gpui::{
     Bounds, Context, DispatchPhase, Div, ElementId, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Stateful, canvas,
-    div, prelude::*, px, relative,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString,
+    Stateful, canvas, div, prelude::*, px, relative,
 };
 use rusty_api::{Api, ApiResult};
 use rusty_models::RepeatMode;
 
+use super::foundry::{ICON_FONT, glyph};
 use super::track_list::{artist_links, cover};
-use super::{MainPanel, RootView, Slider};
+use super::{MainPanel, RootView, Slider, foundry};
 use crate::theme::Theme;
 
 fn control(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     active: bool,
+    changes_track: bool,
     theme: &Theme,
     cx: &mut Context<RootView>,
-    action: impl Fn(&Api) -> ApiResult<()> + 'static,
+    action: impl Fn(&Api) -> ApiResult<()> + Clone + Send + 'static,
 ) -> Stateful<Div> {
     div()
         .id(id.into())
@@ -28,10 +30,19 @@ fn control(
         .py_1()
         .rounded_md()
         .cursor_pointer()
+        .font_family(ICON_FONT)
+        .text_size(px(14.))
         .text_color(if active { theme.accent } else { theme.text })
         .hover(|d| d.bg(theme.hover))
         .child(label.into())
-        .on_click(cx.listener(move |this, _, _, cx| this.command(cx, &action)))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if changes_track {
+                let action = action.clone();
+                this.change_track(cx, move |api| action(api));
+            } else {
+                this.command(cx, &action);
+            }
+        }))
 }
 
 /// Cover, song name (opens the album), artists (open their pages) and a
@@ -39,58 +50,64 @@ fn control(
 fn now_playing(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> gpui::AnyElement {
     let row = div()
         .w(px(300.))
-        .flex_shrink_0()
+        .min_w(px(140.))
         .flex()
         .items_center()
         .gap_3();
     let Some(track) = view.playback.current.clone() else {
         return row
-            .child(cover(None, px(56.), theme))
+            .child(bezel(
+                cover(None, px(56.), theme),
+                view.motion.parts[foundry::part::BEZEL],
+                theme,
+            ))
             .child(div().text_color(theme.text_muted).child("Nothing playing"))
             .into_any_element();
     };
     let liked = view.liked.contains(&track.id);
     let album_id = track.album.id.clone();
     let like_id = track.id.clone();
-    row.child(cover(track.album.cover.clone(), px(56.), theme))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .id("now-title")
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .when(!album_id.as_str().is_empty(), |d| {
-                            d.cursor_pointer()
-                                .hover(|d| d.underline())
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.open_album(album_id.clone(), cx);
-                                }))
-                        })
-                        .child(track.name.clone()),
-                )
-                .child(artist_links("now-artists", &track.artists, theme, cx)),
-        )
-        .child(
-            div()
-                .id("now-like")
-                .px_2()
-                .rounded_md()
-                .cursor_pointer()
-                .text_color(if liked {
-                    theme.accent
-                } else {
-                    theme.text_muted
-                })
-                .hover(|d| d.text_color(theme.text))
-                .child(if liked { "♥" } else { "♡" })
-                .on_click(cx.listener(move |view, _, _, cx| view.toggle_like(like_id.clone(), cx))),
-        )
-        .into_any_element()
+    row.child(bezel(
+        cover(track.album.cover.clone(), px(56.), theme),
+        view.motion.parts[foundry::part::BEZEL],
+        theme,
+    ))
+    .child(
+        div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("now-title")
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(!album_id.as_str().is_empty(), |d| {
+                        d.cursor_pointer()
+                            .hover(|d| d.underline())
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.open_album(album_id.clone(), cx);
+                            }))
+                    })
+                    .child(track.name.clone()),
+            )
+            .child(artist_links("now-artists", &track.artists, theme, cx)),
+    )
+    .child(
+        div()
+            .id("now-like")
+            .rounded_md()
+            .cursor_pointer()
+            .text_color(if liked {
+                theme.accent
+            } else {
+                theme.text_muted
+            })
+            .hover(|d| d.text_color(theme.text))
+            .child(foundry::icon(foundry::heart(liked), 12.))
+            .on_click(cx.listener(move |view, _, _, cx| view.toggle_like(like_id.clone(), cx))),
+    )
+    .into_any_element()
 }
 
 pub(super) fn render(
@@ -106,8 +123,8 @@ pub(super) fn render(
         .map_or_else(|| "0:00".into(), |t| t.duration_label());
 
     let repeat_label = match state.repeat {
-        RepeatMode::Off | RepeatMode::All => "Repeat",
-        RepeatMode::One => "Repeat 1",
+        RepeatMode::Off | RepeatMode::All => "\u{E8EE}",
+        RepeatMode::One => "\u{E8ED}",
     };
 
     let now = now_playing(view, theme, cx);
@@ -118,28 +135,37 @@ pub(super) fn render(
         .gap_2()
         .child(control(
             "shuffle",
-            "Shuffle",
+            "\u{E8B1}",
             state.shuffle,
+            false,
             theme,
             cx,
             |api| api.toggle_shuffle(),
         ))
-        .child(control("prev", "⏮", false, theme, cx, |api| {
-            api.previous()
-        }))
         .child(control(
-            "play",
-            if state.is_playing { "⏸" } else { "▶" },
+            "prev",
+            glyph::PREVIOUS,
             false,
+            true,
             theme,
             cx,
-            |api| api.toggle_play(),
+            |api| api.previous(),
         ))
-        .child(control("next", "⏭", false, theme, cx, |api| api.next()))
+        .child(valve_button(view, theme, cx))
+        .child(control(
+            "next",
+            glyph::NEXT,
+            false,
+            true,
+            theme,
+            cx,
+            |api| api.next(),
+        ))
         .child(control(
             "repeat",
             repeat_label,
             state.repeat != RepeatMode::Off,
+            false,
             theme,
             cx,
             |api| api.cycle_repeat(),
@@ -175,43 +201,48 @@ pub(super) fn render(
     let queue_open = matches!(view.panel, MainPanel::Queue);
     let volume_controls = div()
         .w(px(300.))
-        .flex_shrink_0()
+        .min_w(px(if view.compact { 150. } else { 210. }))
         .flex()
         .justify_end()
         .items_center()
         .gap_1()
-        .child(
-            div()
-                .id("shortcuts-help")
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .cursor_pointer()
-                .text_xs()
-                .hover(|d| d.bg(theme.hover))
-                .child("?")
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.show_shortcuts = !view.show_shortcuts;
-                    cx.notify();
-                })),
-        )
-        .child(
-            div()
-                .id("mini-toggle")
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .cursor_pointer()
-                .text_xs()
-                .text_color(if view.mini.is_some() {
-                    theme.accent
-                } else {
-                    theme.text
-                })
-                .hover(|d| d.bg(theme.hover))
-                .child("Mini")
-                .on_click(cx.listener(|view, _, window, cx| view.toggle_mini_player(window, cx))),
-        )
+        // Narrow windows keep only Queue, the dial and the level.
+        .when(!view.compact, |d| {
+            d.child(
+                div()
+                    .id("shortcuts-help")
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_xs()
+                    .hover(|d| d.bg(theme.hover))
+                    .child("?")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.show_shortcuts = !view.show_shortcuts;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .id("mini-toggle")
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(if view.mini.is_some() {
+                        theme.accent
+                    } else {
+                        theme.text
+                    })
+                    .hover(|d| d.bg(theme.hover))
+                    .child("Mini")
+                    .on_click(
+                        cx.listener(|view, _, window, cx| view.toggle_mini_player(window, cx)),
+                    ),
+            )
+        })
         .child(
             div()
                 .id("queue-toggle")
@@ -223,26 +254,12 @@ pub(super) fn render(
                 .text_color(if queue_open { theme.accent } else { theme.text })
                 .hover(|d| d.bg(theme.hover))
                 .child("Queue")
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.panel = if matches!(view.panel, MainPanel::Queue) {
-                        MainPanel::Playlist
-                    } else {
-                        MainPanel::Queue
-                    };
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|view, _, _, cx| view.toggle_queue(cx))),
         )
-        .child(div().w(px(120.)).flex().child(slider(
-            Slider::Volume,
-            state.volume,
-            true,
-            view,
-            theme,
-            cx,
-        )))
+        .child(volume_dial(volume, view, theme, cx))
         .child(
             div()
-                .w(px(40.))
+                .w(px(36.))
                 .text_right()
                 .text_xs()
                 .text_color(theme.text_muted)
@@ -254,16 +271,18 @@ pub(super) fn render(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap_6()
+        .gap_4()
         .px_4()
-        .bg(theme.surface)
-        .border_t_1()
-        .border_color(theme.border)
+        .relative()
+        .child(foundry::plate(
+            theme,
+            view.motion.parts[foundry::part::PLAYER],
+        ))
         .child(now)
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(280.))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -293,6 +312,115 @@ pub(super) fn render(
             )
         })
         .child(bar)
+}
+
+/// A brass ring around album art.
+fn bezel(inner: impl IntoElement, shake: (f32, f32), theme: &Theme) -> impl IntoElement {
+    div()
+        .relative()
+        .left(px(shake.0))
+        .top(px(shake.1))
+        .p(px(3.))
+        .rounded_lg()
+        .bg(theme.iron)
+        .border_1()
+        .border_color(theme.brass.opacity(0.7))
+        .child(inner)
+}
+
+/// Play/pause on a valve wheel that spins when turned.
+fn valve_button(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+    let playing = view.playback.is_playing;
+    div()
+        .id("play")
+        .relative()
+        .size(px(44.))
+        .mx_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_color(theme.text)
+        .hover(|d| d.text_color(theme.brass))
+        .child(foundry::valve(view.motion.valve, playing, theme))
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.motion.kick_valve();
+            view.command_in_background(cx, |api| api.toggle_play());
+        }))
+}
+
+/// The volume dial: scroll over it, or drag up and down.
+fn volume_dial(
+    value: f32,
+    view: &RootView,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
+    let entity = cx.entity();
+    let dragging = view.dial_anchor.is_some();
+    let input = canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let on_down = entity.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.button == MouseButton::Left
+                    && bounds.contains(&event.position)
+                {
+                    on_down.update(cx, |view, cx| {
+                        let start = match view.drag {
+                            Some((Slider::Volume, v)) => v,
+                            _ => view.playback.volume,
+                        };
+                        view.dial_anchor = Some((event.position.y, start));
+                        view.drag = Some((Slider::Volume, start));
+                        cx.notify();
+                    });
+                }
+            });
+            if !dragging {
+                return;
+            }
+            let on_move = entity.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble {
+                    on_move.update(cx, |view, cx| {
+                        if let Some((y, start)) = view.dial_anchor {
+                            let value =
+                                (start + f32::from(y - event.position.y) / 150.0).clamp(0.0, 1.0);
+                            view.slider_moved(Slider::Volume, value, cx);
+                        }
+                    });
+                }
+            });
+            let on_up = entity.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                    on_up.update(cx, |view, cx| {
+                        if view.dial_anchor.take().is_some() {
+                            view.slider_released(cx);
+                        }
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full();
+
+    div()
+        .id("volume-dial")
+        .relative()
+        .size(px(40.))
+        .flex_shrink_0()
+        .cursor_ns_resize()
+        .child(foundry::dial(value, theme))
+        .child(input)
+        .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
+            let step = f32::from(event.delta.pixel_delta(px(20.)).y) / 400.0;
+            let value = (view.playback.volume + step).clamp(0.0, 1.0);
+            view.command(cx, |api| api.set_volume(value));
+        }))
 }
 
 /// Formats a position as m:ss.
@@ -413,20 +541,7 @@ fn slider(
         .flex()
         .items_center()
         .when(enabled, |d| d.cursor_pointer())
-        .child(
-            div()
-                .w_full()
-                .h(px(4.))
-                .rounded_full()
-                .bg(theme.selected)
-                .child(
-                    div()
-                        .h_full()
-                        .rounded_full()
-                        .bg(theme.accent)
-                        .w(relative(shown)),
-                ),
-        )
+        .child(foundry::segments(shown, theme))
         .when(enabled, |d| {
             d.child(
                 // The handle shows on hover and while dragging.
@@ -437,7 +552,9 @@ fn slider(
                     .ml(px(-6.))
                     .size(px(12.))
                     .rounded_full()
-                    .bg(theme.text)
+                    .bg(theme.brass)
+                    .border_2()
+                    .border_color(theme.iron)
                     .when(!dragging, |h| {
                         h.opacity(0.).group_hover(group.clone(), |h| h.opacity(1.))
                     }),

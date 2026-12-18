@@ -110,7 +110,7 @@ impl WebApi {
         let oauth = OAuthClientBuilder::new(client_id, REDIRECT_URI, SCOPES.to_vec())
             .open_in_browser()
             .with_custom_message(
-                "Search is ready. You can close this tab and go back to Spotify Rusty.",
+                "Search is ready. You can close this tab and go back to Music Engine.",
             )
             .build()
             .map_err(|e| SpotifyError::SignIn(e.to_string()))?;
@@ -424,7 +424,7 @@ impl WebApi {
                 // The saved token is no good: the next start asks again.
                 let _ = std::fs::remove_file(&self.token_file);
                 SpotifyError::SignIn(format!(
-                    "{e}. Restart Spotify Rusty to sign in for search again."
+                    "{e}. Restart Music Engine to sign in for search again."
                 ))
             })?;
         let access = new.access_token.clone();

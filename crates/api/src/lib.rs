@@ -1,4 +1,4 @@
-//! Internal API for Spotify Rusty.
+//! Internal API for Music Engine.
 //!
 //! [`Api`] is the only thing front ends (the GPUI app now, a Discord bot
 //! later) talk to. It builds the object graph (repositories → services) and

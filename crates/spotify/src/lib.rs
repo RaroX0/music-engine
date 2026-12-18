@@ -1,4 +1,4 @@
-//! Spotify adapters for Spotify Rusty.
+//! Spotify adapters for Music Engine.
 //!
 //! This crate is infrastructure. librespot provides sign-in and catalog
 //! metadata (repository traits); Spotify Soloist plays the audio

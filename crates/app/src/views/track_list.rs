@@ -4,13 +4,19 @@ use std::sync::Arc;
 
 use gpui::{
     Context, Div, ElementId, FontWeight, IntoElement, KeyDownEvent, MouseButton, ObjectFit, Pixels,
-    SharedString, SharedUri, Stateful, Window, div, img, prelude::*, px,
+    SharedString, SharedUri, Stateful, Window, div, img, prelude::*, px, relative,
 };
 use rusty_models::{Artist, Track};
 
 use super::RootView;
+use super::foundry::{self, glyph};
 use super::library::{song_menu_button, song_menu_handlers};
 use crate::theme::Theme;
+
+/// The album column takes this share of a row, up to [`ALBUM_MAX`], so
+/// titles keep room in narrow windows.
+const ALBUM_SHARE: f32 = 0.3;
+const ALBUM_MAX: f32 = 260.;
 
 pub(super) fn render(
     view: &RootView,
@@ -67,7 +73,8 @@ pub(super) fn render(
             let id = playlist_id.clone();
             let row = track_row(view, i, track, theme, cx).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    this.command(cx, |api| api.play_playlist(&id, i));
+                    let id = id.clone();
+                    this.change_track(cx, move |api| api.play_playlist(&id, i));
                 },
             ));
             song_menu_handlers(row, track.id.clone(), remove_from.clone(), cx).child(
@@ -94,7 +101,12 @@ pub(super) fn track_table(
         .text_color(theme.text_muted)
         .child(div().w(px(32.)).child("#"))
         .child(div().flex_1().pl(px(52.)).child("TITLE"))
-        .child(div().w(px(200.)).child("ALBUM"))
+        .child(
+            div()
+                .w(relative(ALBUM_SHARE))
+                .max_w(px(ALBUM_MAX))
+                .child("ALBUM"),
+        )
         .child(div().w(px(28.)))
         .child(div().w(px(56.)).text_right().pr_2().child("TIME"))
         .child(div().w(px(28.)));
@@ -149,17 +161,15 @@ pub(super) fn track_row(
                 } else {
                     theme.text_muted
                 })
-                .child(if is_playing {
-                    "▶".to_string()
-                } else {
-                    (i % 1000 + 1).to_string()
-                }),
+                .when(is_playing, |d| d.child(foundry::icon(glyph::PLAY, 10.)))
+                .when(!is_playing, |d| d.child((i % 1000 + 1).to_string())),
         )
         .child(cover(track.album.cover.clone(), px(40.), theme).mr_3())
         .child(
             div()
                 .flex_1()
                 .min_w_0()
+                .pr_3()
                 .flex()
                 .flex_col()
                 .child(
@@ -173,7 +183,8 @@ pub(super) fn track_row(
         .child(
             div()
                 .id(("row-album", i))
-                .w(px(200.))
+                .w(relative(ALBUM_SHARE))
+                .max_w(px(ALBUM_MAX))
                 .flex_shrink_0()
                 .pr_2()
                 .truncate()
@@ -206,7 +217,9 @@ pub(super) fn track_row(
                     d.opacity(0.).group_hover("track-row", |d| d.opacity(1.))
                 })
                 .hover(|d| d.text_color(theme.text))
-                .child(if liked { "♥" } else { "♡" })
+                .flex()
+                .justify_center()
+                .child(foundry::icon(foundry::heart(liked), 11.))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, _, _, cx| {
@@ -386,13 +399,18 @@ fn actions(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl I
             .text_xs()
             .cursor_pointer()
             .hover(|d| d.opacity(0.85))
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(foundry::icon(glyph::PLAY, 10.))
             .child(if view.playback.shuffle {
-                "▶ Shuffle play"
+                "Shuffle play"
             } else {
-                "▶ Play"
+                "Play"
             })
             .on_click(cx.listener(move |view, _, _, cx| {
-                view.command(cx, |api| api.play_playlist_from_start(&play_id));
+                let play_id = play_id.clone();
+                view.change_track(cx, move |api| api.play_playlist_from_start(&play_id));
             })),
     );
     if playlist.id.is_liked_songs() {

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    Context, FocusHandle, IntoElement, KeyDownEvent, MouseButton, Render, Window, WindowHandle,
-    div, prelude::*,
+    App, Context, FocusHandle, IntoElement, KeyDownEvent, MouseButton, Render, Window,
+    WindowHandle, div, prelude::*, px,
 };
 use rusty_api::{Api, ApiResult, PlaylistView, SoloistConfig};
 use rusty_models::{
@@ -16,9 +16,17 @@ use rusty_models::{
 
 use super::library::{Rename, SongMenu};
 
+use super::foundry::{self, Motion};
 use super::mini::MiniPlayer;
-use super::{browse, library, now_playing, queue, search, shortcuts, sidebar, status, track_list};
+use super::steam::{self, Steam};
+use super::{
+    browse, home, library, now_playing, queue, search, shortcuts, sidebar, status, titlebar,
+    track_list,
+};
 use crate::theme::Theme;
+
+/// How often the decorations redraw while music plays.
+const DECOR_FRAME: Duration = Duration::from_millis(33);
 
 /// How often the player bar refreshes its position.
 const TICK: Duration = Duration::from_millis(500);
@@ -76,6 +84,8 @@ pub(super) struct Page<Id, Details> {
 /// What the main panel shows.
 #[derive(Clone)]
 pub(super) enum MainPanel {
+    /// Welcome and search, or what's playing and what's next.
+    Home,
     /// A playlist (or nothing picked yet).
     Playlist,
     /// Search results.
@@ -136,6 +146,27 @@ pub struct RootView {
     pub(super) show_shortcuts: bool,
     /// The mini player window, while open.
     pub(super) mini: Option<WindowHandle<MiniPlayer>>,
+    /// The steam that hides song and playlist changes.
+    pub(super) steam: Steam,
+    /// Gears, tremble, valve and gauge.
+    pub(super) motion: Motion,
+    /// A new song's state, shown once the steam covers the window.
+    pending_playback: Option<PlaybackState>,
+    /// A playlist to open once the steam covers the window.
+    pending_playlist: Option<(PlaylistId, Option<ApiResult<PlaylistView>>)>,
+    /// Play/pause commands still waiting on the audio engine.
+    busy: usize,
+    /// What plays next, refreshed with the playback state rather than on
+    /// every drawn frame.
+    pub(super) queue: Option<rusty_api::ApiResult<rusty_api::QueueSnapshot>>,
+    /// Whether a decoration frame is already scheduled.
+    decor_tick: bool,
+    /// Whether the window is narrow (smaller sidebar, fewer buttons).
+    pub(super) compact: bool,
+    /// Screen pixels per layout pixel (1.0, 1.25, 1.5, 2.0, ...).
+    pub(super) scale: f32,
+    /// Where a volume dial drag started (pointer y) and the volume then.
+    pub(super) dial_anchor: Option<(gpui::Pixels, f32)>,
 }
 
 impl RootView {
@@ -148,7 +179,7 @@ impl RootView {
             loading: false,
             playback: PlaybackState::default(),
             error: None,
-            panel: MainPanel::Playlist,
+            panel: MainPanel::Home,
             query: String::new(),
             search_generation: 0,
             search_focus: cx.focus_handle(),
@@ -165,11 +196,32 @@ impl RootView {
             root_focus: cx.focus_handle(),
             show_shortcuts: false,
             mini: None,
+            steam: Steam::default(),
+            motion: Motion::default(),
+            pending_playback: None,
+            pending_playlist: None,
+            busy: 0,
+            dial_anchor: None,
+            compact: false,
+            scale: 1.0,
+            queue: None,
+            decor_tick: false,
         };
         view.root_focus.focus(window, cx);
         // The mini player closes with the main window.
         cx.on_release(|view, cx| view.close_mini_player(cx))
             .detach();
+
+        // Render the steam frames once, off the UI thread.
+        let seed = steam::seed();
+        let frames = cx
+            .background_executor()
+            .spawn(async move { steam::render_frames(seed) });
+        cx.spawn(async move |this, cx| {
+            let frames = frames.await;
+            let _ = this.update(cx, |view, _| view.steam.set_frames(frames));
+        })
+        .detach();
 
         match backend {
             Backend::Demo => view.on_connected(Ok(Api::wireframe()), cx),
@@ -197,7 +249,7 @@ impl RootView {
                     // another thread; poll the cheap snapshot to pick them up.
                     let before = view.playback.clone();
                     let account_before = view.account.clone();
-                    view.refresh_playback();
+                    view.refresh_playback(cx);
                     // The display name arrives after the Web API sign-in.
                     view.account = view.api().and_then(|api| api.account());
                     if view.playback != before || view.account != account_before {
@@ -243,12 +295,8 @@ impl RootView {
                 view.loading = false;
                 match result {
                     Ok((playlists, pinned)) => {
-                        let first = playlists.first().map(|p| p.id.clone());
                         view.playlists = playlists;
                         view.pinned = pinned;
-                        if let Some(id) = first {
-                            view.select_playlist(id, cx);
-                        }
                         view.load_liked(cx);
                     }
                     Err(err) => view.error = Some(err.to_string()),
@@ -259,11 +307,141 @@ impl RootView {
         .detach();
     }
 
-    fn refresh_playback(&mut self) {
+    fn refresh_playback(&mut self, cx: &App) {
         let Some(api) = self.api() else { return };
+        let queue = api.queue();
         match api.playback_state() {
-            Ok(state) => self.playback = state,
+            Ok(state) => self.apply_playback(state, cx.reduce_motion()),
             Err(err) => self.error = Some(err.to_string()),
+        }
+        self.queue = Some(queue);
+    }
+
+    /// Shows the new playback state, or, when the song changed, holds it
+    /// back until the steam has covered the window.
+    fn apply_playback(&mut self, state: PlaybackState, reduce_motion: bool) {
+        let old = self.playback.current.as_ref().map(|t| t.id.clone());
+        let new = state.current.as_ref().map(|t| t.id.clone());
+        let changed = old.is_some() && old != new;
+        if self.steam.before_swap() {
+            // Rising or covering (for example after Next): hold the new
+            // state back, and if it is the new song the steam was waiting
+            // for, let it clear.
+            self.pending_playback = Some(state);
+            if changed {
+                self.steam.done_waiting();
+            }
+            return;
+        }
+        if changed && self.steam.ready() && !reduce_motion {
+            self.steam.start();
+            self.pending_playback = Some(state);
+            return;
+        }
+        self.playback = state;
+    }
+
+    /// Opens a playlist behind a burst of steam.
+    ///
+    /// The steam rises at once while the playlist loads behind it; it holds
+    /// (still billowing) until the songs are in, then clears onto the whole
+    /// page instead of an empty one filling in.
+    pub(super) fn open_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        let Some(api) = self.api().cloned() else {
+            return;
+        };
+        if !self.steam.ready() || cx.reduce_motion() {
+            self.select_playlist(id, cx);
+            return;
+        }
+        self.steam.start();
+        self.steam.wait();
+        self.pending_playlist = Some((id.clone(), None));
+        let task = cx
+            .background_executor()
+            .spawn(async move { api.playlist(&id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                if let Some((id, loaded)) = &mut view.pending_playlist {
+                    let same = match &result {
+                        Ok(v) => v.playlist.id == *id,
+                        Err(_) => true,
+                    };
+                    if same {
+                        *loaded = Some(result);
+                        view.steam.done_waiting();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Changes the song behind a burst of steam: it rises at once and holds
+    /// while the audio engine works, so the wait is hidden, and clears onto
+    /// the new song.
+    pub(super) fn change_track(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&Api) -> ApiResult<()> + Send + 'static,
+    ) {
+        if self.steam.ready() && !cx.reduce_motion() {
+            self.steam.start();
+            self.steam.wait();
+        }
+        self.command_in_background(cx, f);
+    }
+
+    /// Opens what [`Self::open_playlist`] loaded behind the steam.
+    fn show_pending_playlist(&mut self, cx: &mut Context<Self>) {
+        let Some((id, loaded)) = self.pending_playlist.take() else {
+            return;
+        };
+        match loaded {
+            Some(Ok(view)) => {
+                self.history.clear();
+                self.panel = MainPanel::Playlist;
+                self.loading = false;
+                self.selected = Some(view);
+            }
+            Some(Err(err)) => self.error = Some(err.to_string()),
+            // Still loading after the longest wait: show it filling in.
+            None => self.select_playlist(id, cx),
+        }
+    }
+
+    /// Advances the steam and decorations; applies held-back changes once
+    /// the steam covers the window.
+    fn animate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tick = self.steam.tick();
+        if tick.swap {
+            if let Some(state) = self.pending_playback.take() {
+                self.playback = state;
+            }
+            self.show_pending_playlist(cx);
+        }
+        let reduce = cx.reduce_motion();
+        let playing = self.playback.is_playing;
+        let rising = self.steam.before_swap().then(|| self.steam.cover());
+        self.motion.advance(playing, rising, self.busy > 0, reduce);
+        if tick.running || (self.motion.valve_spinning() && !reduce) {
+            // Steam and the turning valve play at full frame rate.
+            window.request_animation_frame();
+        } else if playing && !reduce && !self.decor_tick {
+            // Gears, tremble, gauge and glow are slow: 30 frames a second
+            // looks the same and halves the work of redrawing the window.
+            self.decor_tick = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(DECOR_FRAME).await;
+                let _ = this.update(cx, |view, cx| {
+                    view.decor_tick = false;
+                    cx.notify();
+                });
+            })
+            .detach();
         }
     }
 
@@ -310,6 +488,39 @@ impl RootView {
         .detach();
     }
 
+    /// Runs a playback command off the UI thread (starting playback can
+    /// take a moment), then refreshes the player bar.
+    pub(super) fn command_in_background(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&Api) -> ApiResult<()> + Send + 'static,
+    ) {
+        let Some(api) = self.api().cloned() else {
+            return;
+        };
+        self.busy += 1;
+        let task = cx.background_executor().spawn(async move { f(&api) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.busy = view.busy.saturating_sub(1);
+                if result.is_err() {
+                    // Nothing will change: let any steam clear now.
+                    view.steam.done_waiting();
+                } else {
+                    // The engine may report the new song a moment later;
+                    // hold the steam a little longer for it.
+                    view.steam.wait_at_most(1.5);
+                }
+                view.error = result.err().map(|e| e.to_string());
+                view.refresh_playback(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Runs a playback command, then refreshes the player bar.
     pub(super) fn command(
         &mut self,
@@ -318,7 +529,7 @@ impl RootView {
     ) {
         let Some(api) = self.api() else { return };
         self.error = f(api).err().map(|e| e.to_string());
-        self.refresh_playback();
+        self.refresh_playback(cx);
         cx.notify();
     }
 }
@@ -326,6 +537,9 @@ impl RootView {
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        self.animate(window, cx);
+        self.compact = window.viewport_size().width < px(980.);
+        self.scale = window.scale_factor();
         let root = div()
             .id("root")
             .track_focus(&self.root_focus)
@@ -340,41 +554,78 @@ impl Render for RootView {
                 cx.listener(|view, _, window, cx| view.root_focus.focus(window, cx)),
             )
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(theme.background)
             .text_color(theme.text)
-            .text_sm();
+            .text_sm()
+            .child(foundry::backdrop(&theme, &self.motion))
+            .child(titlebar::render(&theme, window, cx));
 
         match &self.phase {
             Phase::Connecting => root.child(status::connecting(&theme)),
             Phase::Failed(message) => root.child(status::failed(message, &theme)),
-            Phase::Ready(_) => root
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_h_0()
-                        .child(sidebar::render(self, &theme, window, cx))
-                        .child(match &self.panel {
-                            MainPanel::Playlist => {
-                                track_list::render(self, &theme, window, cx).into_any_element()
-                            }
-                            MainPanel::Search(results) => {
-                                search::results(self, results, &theme, cx).into_any_element()
-                            }
-                            MainPanel::Queue => queue::render(self, &theme, cx).into_any_element(),
-                            MainPanel::Album(page) => {
-                                browse::album(self, page, &theme, cx).into_any_element()
-                            }
-                            MainPanel::Artist(page) => {
-                                browse::artist(self, page, &theme, cx).into_any_element()
-                            }
-                        }),
-                )
-                .child(now_playing::render(self, &theme, cx))
-                .children(library::song_menu(self, &theme, cx))
-                .children(shortcuts::overlay(self, &theme, cx)),
+            Phase::Ready(_) => {
+                let (dx, dy) = self.motion.offset;
+                let main = div()
+                    .flex_1()
+                    .min_w_0()
+                    .relative()
+                    .flex()
+                    .p_1()
+                    .overflow_hidden()
+                    .child(foundry::plate(
+                        &theme,
+                        self.motion.parts[foundry::part::MAIN],
+                    ))
+                    .child(match &self.panel {
+                        MainPanel::Home => {
+                            home::render(self, &theme, window, cx).into_any_element()
+                        }
+                        MainPanel::Playlist => {
+                            track_list::render(self, &theme, window, cx).into_any_element()
+                        }
+                        MainPanel::Search(results) => {
+                            search::results(self, results, &theme, window, cx).into_any_element()
+                        }
+                        MainPanel::Queue => queue::render(self, &theme, cx).into_any_element(),
+                        MainPanel::Album(page) => {
+                            browse::album(self, page, &theme, cx).into_any_element()
+                        }
+                        MainPanel::Artist(page) => {
+                            browse::artist(self, page, &theme, cx).into_any_element()
+                        }
+                    });
+                // Gutters leave room for the pipes on the right and bottom.
+                let content = div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .left(px(dx))
+                    .top(px(dy))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .pt_2()
+                    .pl_2()
+                    .pr(px(18.))
+                    .pb(px(18.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .gap_2()
+                            .child(sidebar::render(self, &theme, cx))
+                            .child(main),
+                    )
+                    .child(now_playing::render(self, &theme, cx));
+                root.child(content)
+                    .children(library::song_menu(self, &theme, cx))
+                    .children(shortcuts::overlay(self, &theme, cx))
+                    .children(self.steam.overlay())
+            }
         }
     }
 }

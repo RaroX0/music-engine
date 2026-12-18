@@ -1,4 +1,4 @@
-//! Business logic for Spotify Rusty.
+//! Business logic for Music Engine.
 //!
 //! Services hold the rules (what "next track" means, how search is ranked,
 //! what happens at the end of a queue). They talk to storage only through the

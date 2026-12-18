@@ -8,6 +8,7 @@ use rusty_models::{
     Album, AlbumDetails, AlbumId, ArtistDetails, ArtistId, PlaybackContext, TrackId,
 };
 
+use super::foundry::{self, glyph};
 use super::library::{song_menu_button, song_menu_handlers};
 use super::track_list::{artist_links, cover, track_row, track_table};
 use super::{MainPanel, Page, RootView};
@@ -20,7 +21,7 @@ const POPULAR_SHOWN: usize = 10;
 
 impl RootView {
     /// Shows a new panel, remembering the current one for "Back".
-    fn navigate(&mut self, panel: MainPanel) {
+    pub(super) fn navigate(&mut self, panel: MainPanel) {
         let previous = std::mem::replace(&mut self.panel, panel);
         self.history.push(previous);
         if self.history.len() > HISTORY {
@@ -35,6 +36,25 @@ impl RootView {
             self.panel = previous;
             cx.notify();
         }
+    }
+
+    /// Closes the current panel: back to the previous one, else home.
+    pub(super) fn leave_panel(&mut self, cx: &mut Context<Self>) {
+        match self.history.pop() {
+            Some(previous) => self.panel = previous,
+            None => self.panel = MainPanel::Home,
+        }
+        cx.notify();
+    }
+
+    /// Shows home and ends any search.
+    pub(super) fn go_home(&mut self, cx: &mut Context<Self>) {
+        self.query.clear();
+        self.search_generation += 1;
+        self.history.clear();
+        self.panel = MainPanel::Home;
+        self.song_menu = None;
+        cx.notify();
     }
 
     /// Opens an album's page and loads it in the background.
@@ -144,7 +164,7 @@ impl RootView {
                     if showing_liked
                         && let Some(id) = view.selected.as_ref().map(|s| s.playlist.id.clone())
                     {
-                        view.select_playlist(id, cx);
+                        view.open_playlist(id, cx);
                     }
                 }
                 Err(e) => {
@@ -161,17 +181,24 @@ impl RootView {
 }
 
 /// The "← Back" link above a page, when there is somewhere to go back to.
-fn back_link(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl IntoElement {
+pub(super) fn back_link(
+    view: &RootView,
+    theme: &Theme,
+    cx: &mut Context<RootView>,
+) -> impl IntoElement {
     div().h(px(20.)).when(!view.history.is_empty(), |d| {
         d.child(
             div()
                 .id("back")
-                .w(px(64.))
+                .flex()
+                .items_center()
+                .gap_1()
                 .text_xs()
                 .text_color(theme.text_muted)
                 .cursor_pointer()
                 .hover(|d| d.text_color(theme.text))
-                .child("← Back")
+                .child(foundry::icon(glyph::BACK, 10.))
+                .child("Back")
                 .on_click(cx.listener(|view, _, _, cx| view.go_back(cx))),
         )
     })
@@ -200,7 +227,11 @@ fn play_button(id: &'static str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
         .text_xs()
         .cursor_pointer()
         .hover(|d| d.opacity(0.85))
-        .child("▶ Play")
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(foundry::icon(glyph::PLAY, 10.))
+        .child("Play")
 }
 
 /// An album page: cover, name, artists, year, and its songs.
@@ -275,7 +306,9 @@ pub(super) fn album(
                             let context = context.clone();
                             move |view, _, _, cx| {
                                 let (tracks, context) = (tracks.clone(), context.clone());
-                                view.command(cx, |api| api.play_in_context(tracks, 0, context));
+                                view.change_track(cx, move |api| {
+                                    api.play_in_context(tracks, 0, context)
+                                });
                             }
                         }))),
                 ),
@@ -290,7 +323,7 @@ pub(super) fn album(
             let row = track_row(view, i, track, theme, cx).on_click(cx.listener(
                 move |view, _, _, cx| {
                     let (tracks, context) = (tracks.clone(), context.clone());
-                    view.command(cx, |api| api.play_in_context(tracks, i, context));
+                    view.change_track(cx, move |api| api.play_in_context(tracks, i, context));
                 },
             ));
             song_menu_handlers(row, track.id.clone(), None, cx).child(song_menu_button(
@@ -368,7 +401,9 @@ pub(super) fn artist(
                         .child(play_button("play-artist", theme).on_click(cx.listener(
                             move |view, _, _, cx| {
                                 let (tracks, context) = (tracks.clone(), context.clone());
-                                view.command(cx, |api| api.play_in_context(tracks, 0, context));
+                                view.change_track(cx, move |api| {
+                                    api.play_in_context(tracks, 0, context)
+                                });
                             },
                         ))),
                 )
@@ -400,7 +435,7 @@ pub(super) fn artist(
             let row = track_row(view, i, track, theme, cx).on_click(cx.listener(
                 move |view, _, _, cx| {
                     let (tracks, context) = (tracks.clone(), context.clone());
-                    view.command(cx, |api| api.play_in_context(tracks, i, context));
+                    view.change_track(cx, move |api| api.play_in_context(tracks, i, context));
                 },
             ));
             body = body.child(

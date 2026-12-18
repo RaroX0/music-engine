@@ -1,4 +1,4 @@
-//! Raw data access for Spotify Rusty.
+//! Raw data access for Music Engine.
 //!
 //! Each aggregate gets a trait describing how to load and store it. Services
 //! depend on these traits only, so storage (in-memory, SQLite, the Spotify Web

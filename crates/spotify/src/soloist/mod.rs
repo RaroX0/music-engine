@@ -26,7 +26,7 @@ use crate::{SpotifyError, SpotifySession};
 
 /// Shown until Soloist has a linked Spotify account.
 const PAIRING_NOTICE: &str = "Link the player once: open Spotify on your phone or PC, tap the \
-     devices icon and pick \"Spotify Rusty\". After that it connects on its own.";
+     devices icon and pick \"Music Engine\". After that it connects on its own.";
 
 /// How to start Soloist.
 #[derive(Debug, Clone)]

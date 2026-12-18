@@ -22,6 +22,12 @@ pub struct Theme {
     pub accent: Hsla,
     /// Dividers between regions.
     pub border: Hsla,
+    /// Brass: rims, rivets, gauges and the volume dial.
+    pub brass: Hsla,
+    /// Dark iron: the title bar and pipes.
+    pub iron: Hsla,
+    /// Lit edge of iron parts.
+    pub iron_light: Hsla,
     /// Sidebar width.
     pub sidebar_width: Pixels,
     /// Now-playing bar height.
@@ -31,19 +37,22 @@ pub struct Theme {
 impl Global for Theme {}
 
 impl Theme {
-    /// Default dark theme.
+    /// "Foundry": warm iron browns, rust and brass (the steampunk design).
     pub fn dark() -> Self {
         Self {
-            background: rgb(0x121212).into(),
-            surface: rgb(0x181818).into(),
-            hover: rgb(0x262626).into(),
-            selected: rgb(0x2f2f2f).into(),
-            text: rgb(0xf2f2f2).into(),
-            text_muted: rgb(0x9a9a9a).into(),
-            accent: rgb(0xe8743b).into(),
-            border: rgb(0x2a2a2a).into(),
+            background: rgb(0x17120e).into(),
+            surface: rgb(0x211913).into(),
+            hover: rgb(0x2e241b).into(),
+            selected: rgb(0x3a2c20).into(),
+            text: rgb(0xede3d1).into(),
+            text_muted: rgb(0xa8987f).into(),
+            accent: rgb(0xc8552b).into(),
+            border: rgb(0x3b2e22).into(),
+            brass: rgb(0xb8924a).into(),
+            iron: rgb(0x120e0b).into(),
+            iron_light: rgb(0x4a3d31).into(),
             sidebar_width: px(240.),
-            player_height: px(88.),
+            player_height: px(92.),
         }
     }
 }

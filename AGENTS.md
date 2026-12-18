@@ -1,4 +1,4 @@
-# Project rules for Spotify Rusty
+# Project rules for Music Engine
 
 These rules apply to anyone working on this repository: people and coding agents
 alike. Read this file before making changes. If a rule here conflicts with a

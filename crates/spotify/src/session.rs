@@ -80,7 +80,7 @@ impl SpotifySession {
 async fn browser_sign_in(client_id: &str) -> Result<Credentials, SpotifyError> {
     let client = OAuthClientBuilder::new(client_id, REDIRECT_URI, SCOPES.to_vec())
         .open_in_browser()
-        .with_custom_message("Signed in. You can close this tab and go back to Spotify Rusty.")
+        .with_custom_message("Signed in. You can close this tab and go back to Music Engine.")
         .build()
         .map_err(|e| SpotifyError::SignIn(e.to_string()))?;
     let token = client

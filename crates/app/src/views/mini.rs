@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use super::RootView;
+use super::foundry::{self, ICON_FONT, glyph};
 use super::track_list::cover;
 use crate::theme::Theme;
 
@@ -150,10 +151,14 @@ impl Render for MiniPlayer {
         let button = move |id: &'static str, label: &'static str, active: bool| {
             div()
                 .id(id)
-                .px_2()
-                .py_0p5()
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
                 .rounded_md()
                 .cursor_pointer()
+                .font_family(ICON_FONT)
+                .text_size(px(12.))
                 .text_color(if active { theme.accent } else { theme.text })
                 .hover(|d| d.bg(theme.hover))
                 .child(label)
@@ -165,33 +170,54 @@ impl Render for MiniPlayer {
                 root.update(cx, |view, cx| view.command(cx, f));
             }
         };
+        let change = |root: &Entity<RootView>,
+                      f: fn(&rusty_api::Api) -> rusty_api::ApiResult<()>| {
+            let root = root.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                root.update(cx, |view, cx| view.change_track(cx, f));
+            }
+        };
         let like_root = root.clone();
-        let like =
-            button("mini-like", if liked { "♥" } else { "♡" }, liked).on_click(move |_, _, cx| {
-                like_root.update(cx, |view, cx| {
-                    if let Some(id) = view.playback.current.as_ref().map(|t| t.id.clone()) {
-                        view.toggle_like(id, cx);
-                    }
-                });
+        let like = button("mini-like", foundry::heart(liked), liked).on_click(move |_, _, cx| {
+            like_root.update(cx, |view, cx| {
+                if let Some(id) = view.playback.current.as_ref().map(|t| t.id.clone()) {
+                    view.toggle_like(id, cx);
+                }
             });
+        });
         let main_window = self.main_window;
         let controls = div()
             .flex()
             .items_center()
             .gap_1()
             .child(like)
-            .child(button("mini-prev", "⏮", false).on_click(command(&root, |api| api.previous())))
             .child(
-                button("mini-play", if state.is_playing { "⏸" } else { "▶" }, false)
-                    .on_click(command(&root, |api| api.toggle_play())),
+                button("mini-prev", glyph::PREVIOUS, false)
+                    .on_click(change(&root, |api| api.previous())),
             )
-            .child(button("mini-next", "⏭", false).on_click(command(&root, |api| api.next())))
-            .child(div().flex_1())
-            .child(button("mini-open", "⤢", false).on_click(move |_, _, cx| {
-                let _ = main_window.update(cx, |_, window, _| window.activate_window());
-            }))
             .child(
-                button("mini-close", "✕", false)
+                button(
+                    "mini-play",
+                    if state.is_playing {
+                        glyph::PAUSE
+                    } else {
+                        glyph::PLAY
+                    },
+                    false,
+                )
+                .on_click(command(&root, |api| api.toggle_play())),
+            )
+            .child(
+                button("mini-next", glyph::NEXT, false).on_click(change(&root, |api| api.next())),
+            )
+            .child(div().flex_1())
+            .child(
+                button("mini-open", glyph::OPEN, false).on_click(move |_, _, cx| {
+                    let _ = main_window.update(cx, |_, window, _| window.activate_window());
+                }),
+            )
+            .child(
+                button("mini-close", glyph::CLOSE, false)
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             );
 
