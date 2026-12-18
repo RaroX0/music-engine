@@ -15,7 +15,7 @@ wall of steam that rolls across the window to hide every song change.
 
 Not affiliated with or endorsed by Spotify. Needs Spotify Premium.
 
-![Home, with a song playing](docs/home.png)
+![Home, with a song playing: cover, controls and the queue](docs/home.png)
 
 ![A playlist](docs/playlist.png)
 
@@ -23,6 +23,9 @@ Not affiliated with or endorsed by Spotify. Needs Spotify Premium.
 
 ## Features
 
+- **Home while playing:** the cover in a brass frame, the song's details,
+  the controls (valve wheel and volume dial), more by the artist, and the
+  queue in sections (your queue, the rest of the playlist, autoplay picks).
 - **Your library:** playlists, Liked Songs, albums and artists. Make, rename,
   delete and pin playlists; like and unlike songs.
 - **Search** for songs, then open their album or artist. On Home, just start typing.
