@@ -3,9 +3,11 @@
 //! maximize button, double-click to maximize, drag to move) because each
 //! area is marked with its [`WindowControlArea`].
 
+use std::sync::{Arc, OnceLock};
+
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, IntoElement, Window, WindowControlArea, div, prelude::*,
-    px, rgb,
+    AnyElement, Context, FontWeight, Hsla, Image, ImageFormat, IntoElement, ObjectFit, Window,
+    WindowControlArea, div, img, prelude::*, px, rgb,
 };
 
 use super::RootView;
@@ -38,7 +40,7 @@ pub(super) fn render(theme: &Theme, window: &Window, _cx: &mut Context<RootView>
                 .gap_2()
                 .pl_3()
                 .child(rivet(theme))
-                .child(div().size(px(8.)).rounded_full().bg(theme.accent))
+                .child(img(app_icon()).size(px(18.)).object_fit(ObjectFit::Contain))
                 .child(
                     div()
                         .text_xs()
@@ -105,4 +107,16 @@ fn button(
         .text_color(theme.text_muted)
         .hover(move |d| d.bg(hover).text_color(text))
         .child(glyph)
+}
+
+/// The app icon (the same art as the .exe icon), for the title bar.
+fn app_icon() -> Arc<Image> {
+    static ICON: OnceLock<Arc<Image>> = OnceLock::new();
+    ICON.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../../assets/icon-64.png").to_vec(),
+        ))
+    })
+    .clone()
 }
