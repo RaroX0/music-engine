@@ -211,7 +211,7 @@ pub(super) fn results(
             let row = track_row(view, i, track, theme, cx).on_click(cx.listener(
                 move |this, _, _, cx| {
                     let tracks = tracks.clone();
-                    this.command(cx, |api| api.play_tracks(tracks, i));
+                    this.change_track(cx, move |api| api.play_tracks(tracks, i));
                 },
             ));
             song_menu_handlers(row, track.id.clone(), None, cx).child(song_menu_button(

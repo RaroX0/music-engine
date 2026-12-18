@@ -101,8 +101,8 @@ impl RootView {
                 self.motion.kick_valve();
                 self.command_in_background(cx, |api| api.toggle_play());
             }
-            "right" if ctrl => self.command(cx, |api| api.next()),
-            "left" if ctrl => self.command(cx, |api| api.previous()),
+            "right" if ctrl => self.change_track(cx, move |api| api.next()),
+            "left" if ctrl => self.change_track(cx, move |api| api.previous()),
             "right" if shift => self.seek_by(SEEK_STEP.as_secs_f32(), cx),
             "left" if shift => self.seek_by(-SEEK_STEP.as_secs_f32(), cx),
             "up" if ctrl => {

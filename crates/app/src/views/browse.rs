@@ -306,7 +306,9 @@ pub(super) fn album(
                             let context = context.clone();
                             move |view, _, _, cx| {
                                 let (tracks, context) = (tracks.clone(), context.clone());
-                                view.command(cx, |api| api.play_in_context(tracks, 0, context));
+                                view.change_track(cx, move |api| {
+                                    api.play_in_context(tracks, 0, context)
+                                });
                             }
                         }))),
                 ),
@@ -321,7 +323,7 @@ pub(super) fn album(
             let row = track_row(view, i, track, theme, cx).on_click(cx.listener(
                 move |view, _, _, cx| {
                     let (tracks, context) = (tracks.clone(), context.clone());
-                    view.command(cx, |api| api.play_in_context(tracks, i, context));
+                    view.change_track(cx, move |api| api.play_in_context(tracks, i, context));
                 },
             ));
             song_menu_handlers(row, track.id.clone(), None, cx).child(song_menu_button(
@@ -399,7 +401,9 @@ pub(super) fn artist(
                         .child(play_button("play-artist", theme).on_click(cx.listener(
                             move |view, _, _, cx| {
                                 let (tracks, context) = (tracks.clone(), context.clone());
-                                view.command(cx, |api| api.play_in_context(tracks, 0, context));
+                                view.change_track(cx, move |api| {
+                                    api.play_in_context(tracks, 0, context)
+                                });
                             },
                         ))),
                 )
@@ -431,7 +435,7 @@ pub(super) fn artist(
             let row = track_row(view, i, track, theme, cx).on_click(cx.listener(
                 move |view, _, _, cx| {
                     let (tracks, context) = (tracks.clone(), context.clone());
-                    view.command(cx, |api| api.play_in_context(tracks, i, context));
+                    view.change_track(cx, move |api| api.play_in_context(tracks, i, context));
                 },
             ));
             body = body.child(

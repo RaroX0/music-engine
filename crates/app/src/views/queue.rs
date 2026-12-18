@@ -106,7 +106,7 @@ pub(super) fn render(
         for (i, track) in queue.up_next.iter().enumerate() {
             let row = track_row(view, 1000 + i, track, theme, cx)
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    view.command(cx, |api| api.skip_to_queued(i));
+                    view.change_track(cx, move |api| api.skip_to_queued(i));
                 }))
                 .child(
                     div()
@@ -139,7 +139,7 @@ pub(super) fn render(
             let index = *index;
             let row = track_row(view, 10_000 + n, track, theme, cx).on_click(cx.listener(
                 move |view, _, _, cx| {
-                    view.command(cx, |api| api.skip_to_upcoming(index));
+                    view.change_track(cx, move |api| api.skip_to_upcoming(index));
                 },
             ));
             rows.push(row.into_any_element());

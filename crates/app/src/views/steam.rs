@@ -26,15 +26,33 @@ const SWAP_AT: f32 = RISE + HOLD * 0.4;
 /// Size of each rendered frame; it is stretched over the window.
 const WIDTH: u32 = 400;
 const HEIGHT: u32 = 250;
-/// Frames over the whole effect (about 22 a second, cross-faded).
-const FRAMES: usize = 48;
+/// Frames over the whole effect (about 29 a second, cross-faded).
+const FRAMES: usize = 64;
+
+/// The longest the steam waits for a slow change before clearing anyway.
+const MAX_WAIT: f32 = 4.0;
+/// While waiting, the covered steam drifts back and forth through its
+/// fully covered frames at this fraction of normal speed.
+const HOLD_DRIFT: f32 = 0.35;
 
 /// Steam frames (once rendered) and the effect currently running, if any.
+///
+/// The effect runs on its own clock. While something it hides is still
+/// loading, the clock stops at the swap point and the covered steam keeps
+/// billowing, so a slow load reads as thick steam rather than a frozen app.
 #[derive(Default)]
 pub(super) struct Steam {
     frames: Option<Arc<Vec<Arc<RenderImage>>>>,
-    started: Option<Instant>,
+    /// Seconds into the effect, while it runs.
+    clock: Option<f32>,
+    last: Option<Instant>,
     swapped: bool,
+    /// Something hidden by the steam is still loading.
+    waiting: bool,
+    /// Seconds spent holding at full cover.
+    held: f32,
+    /// Hold no longer than this many seconds.
+    wait_limit: f32,
 }
 
 /// What [`Steam::tick`] says the caller should do this frame.
@@ -58,41 +76,71 @@ impl Steam {
 
     /// Whether the steam is rising or covering, i.e. a swap is still to come.
     pub(super) fn before_swap(&self) -> bool {
-        self.started.is_some() && !self.swapped
+        self.clock.is_some() && !self.swapped
     }
 
     /// Starts the effect unless it is already running.
     pub(super) fn start(&mut self) {
-        if self.started.is_none() {
-            self.started = Some(Instant::now());
+        if self.clock.is_none() {
+            self.clock = Some(0.0);
+            self.last = Some(Instant::now());
             self.swapped = false;
+            self.waiting = false;
+            self.held = 0.0;
+            self.wait_limit = MAX_WAIT;
         }
     }
 
-    fn elapsed(&self) -> Option<f32> {
-        self.started.map(|t| t.elapsed().as_secs_f32())
+    /// Keeps waiting, but for at most `seconds` more of holding.
+    pub(super) fn wait_at_most(&mut self, seconds: f32) {
+        self.wait_limit = self.wait_limit.min(self.held + seconds);
+    }
+
+    /// Holds the steam at full cover until [`Steam::done_waiting`].
+    pub(super) fn wait(&mut self) {
+        if self.before_swap() {
+            self.waiting = true;
+        }
+    }
+
+    /// What the steam was hiding is ready: let it clear.
+    pub(super) fn done_waiting(&mut self) {
+        self.waiting = false;
     }
 
     /// How much of the window the steam covers right now (0 to 1).
     pub(super) fn cover(&self) -> f32 {
-        self.elapsed().map_or(0.0, cover_at)
+        self.clock.map_or(0.0, cover_at)
     }
 
     /// Advances the effect; call once per drawn frame.
     pub(super) fn tick(&mut self) -> Tick {
-        let Some(elapsed) = self.elapsed() else {
+        let Some(clock) = self.clock else {
             return Tick {
                 swap: false,
                 running: false,
             };
         };
-        let swap = !self.swapped && elapsed >= SWAP_AT;
+        let now = Instant::now();
+        let dt = self
+            .last
+            .map_or(0.0, |last| (now - last).as_secs_f32().min(0.1));
+        self.last = Some(now);
+        let mut clock = clock + dt;
+        if self.waiting && clock >= SWAP_AT {
+            clock = SWAP_AT;
+            self.held += dt;
+            if self.held > self.wait_limit {
+                self.waiting = false;
+            }
+        }
+        self.clock = Some(clock);
+        let swap = !self.swapped && !self.waiting && clock >= SWAP_AT;
         if swap {
             self.swapped = true;
         }
-        if elapsed >= TOTAL {
-            self.started = None;
-            // A swap that never happened (a very slow frame) still happens.
+        if clock >= TOTAL {
+            self.clock = None;
             return Tick {
                 swap: !self.swapped || swap,
                 running: false,
@@ -106,9 +154,24 @@ impl Steam {
 
     /// The overlay for this frame: two neighbouring frames cross-faded.
     pub(super) fn overlay(&self) -> Option<AnyElement> {
-        let elapsed = self.elapsed()?;
+        let clock = self.clock?;
         let frames = self.frames.as_ref()?;
-        let position = (elapsed / TOTAL).clamp(0.0, 1.0) * (FRAMES - 1) as f32;
+        let step = TOTAL / (FRAMES - 1) as f32;
+        let mut position = (clock / TOTAL).clamp(0.0, 1.0) * (FRAMES - 1) as f32;
+        if self.held > 0.0 && !self.swapped {
+            // Drift back and forth through the fully covered frames.
+            let first = (RISE / step).ceil();
+            let last = ((RISE + HOLD) / step).floor();
+            let span = (last - first).max(1.0);
+            let travel = (self.held / step * HOLD_DRIFT) % (2.0 * span);
+            let offset = if travel > span {
+                2.0 * span - travel
+            } else {
+                travel
+            };
+            position = (SWAP_AT / step).min(last) - offset.min(span);
+            position = position.max(first);
+        }
         let index = (position.floor() as usize).min(FRAMES - 1);
         let next = (index + 1).min(FRAMES - 1);
         let blend = position - index as f32;

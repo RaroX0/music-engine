@@ -262,7 +262,7 @@ fn up_next(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl I
         rows.push(
             track_row(view, 1000 + i, track, theme, cx)
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    view.command(cx, |api| api.skip_to_queued(i));
+                    view.change_track(cx, move |api| api.skip_to_queued(i));
                 }))
                 .into_any_element(),
         );
@@ -272,7 +272,7 @@ fn up_next(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl I
         rows.push(
             track_row(view, 10_000 + n, track, theme, cx)
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    view.command(cx, |api| api.skip_to_upcoming(index));
+                    view.change_track(cx, move |api| api.skip_to_upcoming(index));
                 }))
                 .into_any_element(),
         );

@@ -170,6 +170,13 @@ impl Render for MiniPlayer {
                 root.update(cx, |view, cx| view.command(cx, f));
             }
         };
+        let change = |root: &Entity<RootView>,
+                      f: fn(&rusty_api::Api) -> rusty_api::ApiResult<()>| {
+            let root = root.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                root.update(cx, |view, cx| view.change_track(cx, f));
+            }
+        };
         let like_root = root.clone();
         let like = button("mini-like", foundry::heart(liked), liked).on_click(move |_, _, cx| {
             like_root.update(cx, |view, cx| {
@@ -186,7 +193,7 @@ impl Render for MiniPlayer {
             .child(like)
             .child(
                 button("mini-prev", glyph::PREVIOUS, false)
-                    .on_click(command(&root, |api| api.previous())),
+                    .on_click(change(&root, |api| api.previous())),
             )
             .child(
                 button(
@@ -201,7 +208,7 @@ impl Render for MiniPlayer {
                 .on_click(command(&root, |api| api.toggle_play())),
             )
             .child(
-                button("mini-next", glyph::NEXT, false).on_click(command(&root, |api| api.next())),
+                button("mini-next", glyph::NEXT, false).on_click(change(&root, |api| api.next())),
             )
             .child(div().flex_1())
             .child(

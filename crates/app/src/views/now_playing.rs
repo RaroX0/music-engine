@@ -19,9 +19,10 @@ fn control(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     active: bool,
+    changes_track: bool,
     theme: &Theme,
     cx: &mut Context<RootView>,
-    action: impl Fn(&Api) -> ApiResult<()> + 'static,
+    action: impl Fn(&Api) -> ApiResult<()> + Clone + Send + 'static,
 ) -> Stateful<Div> {
     div()
         .id(id.into())
@@ -34,7 +35,14 @@ fn control(
         .text_color(if active { theme.accent } else { theme.text })
         .hover(|d| d.bg(theme.hover))
         .child(label.into())
-        .on_click(cx.listener(move |this, _, _, cx| this.command(cx, &action)))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if changes_track {
+                let action = action.clone();
+                this.change_track(cx, move |api| action(api));
+            } else {
+                this.command(cx, &action);
+            }
+        }))
 }
 
 /// Cover, song name (opens the album), artists (open their pages) and a
@@ -129,21 +137,35 @@ pub(super) fn render(
             "shuffle",
             "\u{E8B1}",
             state.shuffle,
+            false,
             theme,
             cx,
             |api| api.toggle_shuffle(),
         ))
-        .child(control("prev", glyph::PREVIOUS, false, theme, cx, |api| {
-            api.previous()
-        }))
+        .child(control(
+            "prev",
+            glyph::PREVIOUS,
+            false,
+            true,
+            theme,
+            cx,
+            |api| api.previous(),
+        ))
         .child(valve_button(view, theme, cx))
-        .child(control("next", glyph::NEXT, false, theme, cx, |api| {
-            api.next()
-        }))
+        .child(control(
+            "next",
+            glyph::NEXT,
+            false,
+            true,
+            theme,
+            cx,
+            |api| api.next(),
+        ))
         .child(control(
             "repeat",
             repeat_label,
             state.repeat != RepeatMode::Off,
+            false,
             theme,
             cx,
             |api| api.cycle_repeat(),

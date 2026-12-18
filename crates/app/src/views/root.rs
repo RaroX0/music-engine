@@ -153,7 +153,9 @@ pub struct RootView {
     /// A new song's state, shown once the steam covers the window.
     pending_playback: Option<PlaybackState>,
     /// A playlist to open once the steam covers the window.
-    pending_playlist: Option<PlaylistId>,
+    pending_playlist: Option<(PlaylistId, Option<ApiResult<PlaylistView>>)>,
+    /// Play/pause commands still waiting on the audio engine.
+    busy: usize,
     /// What plays next, refreshed with the playback state rather than on
     /// every drawn frame.
     pub(super) queue: Option<rusty_api::ApiResult<rusty_api::QueueSnapshot>>,
@@ -196,6 +198,7 @@ impl RootView {
             motion: Motion::default(),
             pending_playback: None,
             pending_playlist: None,
+            busy: 0,
             dial_anchor: None,
             compact: false,
             queue: None,
@@ -314,13 +317,20 @@ impl RootView {
     /// Shows the new playback state, or, when the song changed, holds it
     /// back until the steam has covered the window.
     fn apply_playback(&mut self, state: PlaybackState, reduce_motion: bool) {
+        let old = self.playback.current.as_ref().map(|t| t.id.clone());
+        let new = state.current.as_ref().map(|t| t.id.clone());
+        let changed = old.is_some() && old != new;
         if self.steam.before_swap() {
+            // Rising or covering (for example after Next): hold the new
+            // state back, and if it is the new song the steam was waiting
+            // for, let it clear.
             self.pending_playback = Some(state);
+            if changed {
+                self.steam.done_waiting();
+            }
             return;
         }
-        let old = self.playback.current.as_ref().map(|t| &t.id);
-        let new = state.current.as_ref().map(|t| &t.id);
-        if old.is_some() && old != new && self.steam.ready() && !reduce_motion {
+        if changed && self.steam.ready() && !reduce_motion {
             self.steam.start();
             self.pending_playback = Some(state);
             return;
@@ -329,13 +339,74 @@ impl RootView {
     }
 
     /// Opens a playlist behind a burst of steam.
+    ///
+    /// The steam rises at once while the playlist loads behind it; it holds
+    /// (still billowing) until the songs are in, then clears onto the whole
+    /// page instead of an empty one filling in.
     pub(super) fn open_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
-        if self.steam.ready() && !cx.reduce_motion() {
-            self.pending_playlist = Some(id);
-            self.steam.start();
-            cx.notify();
-        } else {
+        let Some(api) = self.api().cloned() else {
+            return;
+        };
+        if !self.steam.ready() || cx.reduce_motion() {
             self.select_playlist(id, cx);
+            return;
+        }
+        self.steam.start();
+        self.steam.wait();
+        self.pending_playlist = Some((id.clone(), None));
+        let task = cx
+            .background_executor()
+            .spawn(async move { api.playlist(&id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| {
+                if let Some((id, loaded)) = &mut view.pending_playlist {
+                    let same = match &result {
+                        Ok(v) => v.playlist.id == *id,
+                        Err(_) => true,
+                    };
+                    if same {
+                        *loaded = Some(result);
+                        view.steam.done_waiting();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Changes the song behind a burst of steam: it rises at once and holds
+    /// while the audio engine works, so the wait is hidden, and clears onto
+    /// the new song.
+    pub(super) fn change_track(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&Api) -> ApiResult<()> + Send + 'static,
+    ) {
+        if self.steam.ready() && !cx.reduce_motion() {
+            self.steam.start();
+            self.steam.wait();
+        }
+        self.command_in_background(cx, f);
+    }
+
+    /// Opens what [`Self::open_playlist`] loaded behind the steam.
+    fn show_pending_playlist(&mut self, cx: &mut Context<Self>) {
+        let Some((id, loaded)) = self.pending_playlist.take() else {
+            return;
+        };
+        match loaded {
+            Some(Ok(view)) => {
+                self.history.clear();
+                self.panel = MainPanel::Playlist;
+                self.loading = false;
+                self.selected = Some(view);
+            }
+            Some(Err(err)) => self.error = Some(err.to_string()),
+            // Still loading after the longest wait: show it filling in.
+            None => self.select_playlist(id, cx),
         }
     }
 
@@ -347,14 +418,12 @@ impl RootView {
             if let Some(state) = self.pending_playback.take() {
                 self.playback = state;
             }
-            if let Some(id) = self.pending_playlist.take() {
-                self.select_playlist(id, cx);
-            }
+            self.show_pending_playlist(cx);
         }
         let reduce = cx.reduce_motion();
         let playing = self.playback.is_playing;
         let rising = self.steam.before_swap().then(|| self.steam.cover());
-        self.motion.advance(playing, rising, reduce);
+        self.motion.advance(playing, rising, self.busy > 0, reduce);
         if tick.running || (self.motion.valve_spinning() && !reduce) {
             // Steam and the turning valve play at full frame rate.
             window.request_animation_frame();
@@ -426,10 +495,20 @@ impl RootView {
         let Some(api) = self.api().cloned() else {
             return;
         };
+        self.busy += 1;
         let task = cx.background_executor().spawn(async move { f(&api) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
+                view.busy = view.busy.saturating_sub(1);
+                if result.is_err() {
+                    // Nothing will change: let any steam clear now.
+                    view.steam.done_waiting();
+                } else {
+                    // The engine may report the new song a moment later;
+                    // hold the steam a little longer for it.
+                    view.steam.wait_at_most(1.5);
+                }
                 view.error = result.err().map(|e| e.to_string());
                 view.refresh_playback(cx);
                 cx.notify();

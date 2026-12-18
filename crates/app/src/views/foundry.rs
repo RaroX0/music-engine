@@ -138,7 +138,13 @@ impl Motion {
     }
 
     /// Advances everything by the time since the last frame.
-    pub(super) fn advance(&mut self, playing: bool, steam_rising: Option<f32>, reduce: bool) {
+    pub(super) fn advance(
+        &mut self,
+        playing: bool,
+        steam_rising: Option<f32>,
+        busy: bool,
+        reduce: bool,
+    ) {
         let now = Instant::now();
         let dt = self
             .last
@@ -184,6 +190,11 @@ impl Motion {
             self.gear = (self.gear + dt * (6.0 + 20.0 * pressure)) % 360.0;
         }
         self.spin *= 0.05_f32.powf(dt);
+        if busy {
+            // Keep turning until the engine answers, so a slow start looks
+            // like the valve opening rather than a stuck button.
+            self.spin = self.spin.max(420.0);
+        }
         if !reduce {
             self.valve = (self.valve + self.spin * dt) % 360.0;
         }

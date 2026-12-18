@@ -73,7 +73,8 @@ pub(super) fn render(
             let id = playlist_id.clone();
             let row = track_row(view, i, track, theme, cx).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    this.command(cx, |api| api.play_playlist(&id, i));
+                    let id = id.clone();
+                    this.change_track(cx, move |api| api.play_playlist(&id, i));
                 },
             ));
             song_menu_handlers(row, track.id.clone(), remove_from.clone(), cx).child(
@@ -408,7 +409,8 @@ fn actions(view: &RootView, theme: &Theme, cx: &mut Context<RootView>) -> impl I
                 "Play"
             })
             .on_click(cx.listener(move |view, _, _, cx| {
-                view.command(cx, |api| api.play_playlist_from_start(&play_id));
+                let play_id = play_id.clone();
+                view.change_track(cx, move |api| api.play_playlist_from_start(&play_id));
             })),
     );
     if playlist.id.is_liked_songs() {
